@@ -1225,9 +1225,13 @@ def _chat_turn(
         _shot_n = [0]
 
         def _fly_tool(args: dict) -> str:
+            # Return JSON (not a plain string): every extra tool's raw output is
+            # parsed by scratch_tool_result, which treats a non-JSON string as an
+            # error. A JSON {"message": ...} success yields error=None; a
+            # {"error": ...} failure is reported exactly once.
             objectids = [str(o) for o in (args.get("objectids") or []) if str(o).strip()]
             if not objectids:
-                return "Error: fly_to needs at least one objectid."
+                return json.dumps({"error": "fly_to needs at least one objectid."})
             payload = build_highlight_payload(objectids)
             centroid = payload.get("centroid")
             if not centroid:
@@ -1236,31 +1240,34 @@ def _chat_turn(
                 detail = []
                 if missing: detail.append(f"{missing} not found in the database")
                 if ntile: detail.append(f"{ntile} have no geometry to fly to")
-                return ("Error: no camera target — " +
-                        ("; ".join(detail) if detail else "none of the ids are tileable") + ".")
+                return json.dumps({"error": "no camera target — " +
+                                       ("; ".join(detail) if detail else "none of the ids are tileable")})
             result = viz_commands.QUEUE.run(ctx.user_id, viz_commands.CMD_FLY,
                                             {"centroid": centroid}, _VIZ_CMD_TIMEOUT)
             if not result.get("ok"):
-                return f"Error: {result.get('message', 'the 3D viewer did not respond')}."
-            return "OK: the 3D viewer has flown to the given feature(s)."
+                return json.dumps({"error": result.get('message', 'the 3D viewer did not respond')})
+            return json.dumps({"message": "the 3D viewer has flown to the given feature(s)"})
 
         def _capture_tool(args: dict) -> str:
+            # JSON, same reason as _fly_tool (see there): keeps a successful
+            # capture out of the "error" path. The message carries the "refer to
+            # it as Screenshot N" instruction the model is told to follow.
             _shot_n[0] += 1
             filename = f"{ctx.turn_id}-{_shot_n[0]}.jpg"
             result = viz_commands.QUEUE.run(ctx.user_id, viz_commands.CMD_SCREENSHOT,
                                             {"filename": filename}, _VIZ_CMD_TIMEOUT)
             if not result.get("ok"):
                 _shot_n[0] -= 1
-                return (f"Error: {result.get('message', 'could not capture the 3D viewer')} "
-                        "(the viewer may not be active — import data first, or the tab is "
-                        "closed/hidden).")
+                return json.dumps({"error": result.get('message', 'could not capture the 3D viewer')
+                                   + " (the viewer may not be active — import data first, or the "
+                                     "tab is closed/hidden)"})
             url = result.get("url")
             if not url:
-                return "Error: the screenshot was taken but could not be stored on the server."
+                return json.dumps({"error": "the screenshot was taken but could not be stored on the server"})
             shot_urls.append(url)
             n = _shot_n[0]
-            return (f"Screenshot {n} saved: {url} (reference it in your answer as "
-                    f'"Screenshot {n}")')
+            return json.dumps({"message": f"Screenshot {n} saved: {url} (reference it in your "
+                                          f"answer as \"Screenshot {n}\")"})
 
         extra_tools["fly_to"] = {"spec": {"type": "function", "function": {
             "name": "fly_to",
@@ -1285,10 +1292,13 @@ def _chat_turn(
             "description": (
                 "Capture the current 3D viewer view as an image and attach it to the answer. "
                 "No parameters — it captures exactly what the viewer shows now (position the "
-                "camera first with fly_to). Returns a short line 'Screenshot N saved: <url>' "
-                "that you reference in your answer; the image itself is shown to the user and "
-                "exported to PDF, but never enters the conversation context. Call it once per "
-                "view you want to keep. Fails clearly if the viewer is not active."
+                "camera first with fly_to). Returns a short line 'Screenshot N saved: <url>'. "
+                "The image is appended to your answer AUTOMATICALLY — do NOT add your own "
+                "screenshot/image markdown (no ![...](...)) and do NOT paste the URL; in the "
+                "text just refer to it by name, e.g. \"Screenshot 1\". The image itself is "
+                "shown to the user and exported to PDF, but never enters the conversation "
+                "context. Call it once per view you want to keep. Fails clearly if the viewer "
+                "is not active."
             ),
             "parameters": {"type": "object", "properties": {}},
         }}, "run": _capture_tool}
@@ -1527,10 +1537,20 @@ def _chat_turn(
     # display history re-enters context next turn (it lets the model refer back
     # to "Screenshot 1" on a follow-up).
     if shot_urls:
+        # Defense in depth: some models write the screenshot markdown
+        # themselves despite RULE 8. Strip a copy of an image we are about
+        # to append (dedup) so the picture never shows twice.
+        for url in shot_urls:
+            _pat = re.compile(
+                r"!\[[^\]]*\]\(\s*" + re.escape(url) + r"\s*\)[ \t]*\n?"
+            )
+            if _pat.search(clean):
+                clean = _pat.sub("", clean).rstrip()
+                print(f"[viz] stripped model-written duplicate of {url}", flush=True)
         shots_md = "\n\n".join(
             f"![Screenshot {i}]({url})" for i, url in enumerate(shot_urls, 1)
         )
-        history[-1][1] += "\n\n" + shots_md
+        history[-1][1] = clean + full_result + "\n\n" + shots_md
         print(f"[viz] appending {len(shot_urls)} screenshot(s) to the answer", flush=True)
     updated_log_history = list(log_history) + [{"query": user_message, "trace": trace_md}]
     display_history = _history_with_duration(history, answer_started)

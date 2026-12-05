@@ -23,6 +23,20 @@ published GitHub release notes and the commit history.
   the spot), so a "place marker → screenshot → remove marker" flow now works end-to-end, with the
   marker actually visible in the screenshot.
 
+### Fixed
+- **`fly_to` "camera did not settle in time" errors.** Settle detection in the
+  viewer bridge is now position-based (samples the camera position every frame
+  and waits for it to hold still) instead of relying on Cesium's `moveEnd`
+  event, which is swallowed when another camera animation (e.g. the scratchpad
+  auto-focus after saving a group) interrupts the flight.
+- **`capture_viewer_screenshot` / `fly_to` shown as errors in the Agent
+  activity log.** Both tools now return structured JSON results like all other
+  tools, so successful calls no longer get parsed as errors by the log.
+- **Duplicate screenshots in the answer.** The model was sometimes instructed
+  (tool description + system prompt RULE 8) not to write its own screenshot
+  markdown, and the server now strips a model-written copy of the screenshot
+  before appending the canonical one.
+
 ## [1.2.2]
 
 ### Changed

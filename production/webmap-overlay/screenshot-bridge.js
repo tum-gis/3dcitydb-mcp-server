@@ -70,15 +70,51 @@
         var small = radius < 25;
         var range = Math.max(radius / Math.sin((small ? 30 : 45) * Math.PI / 180 / 2) * (small ? 2.0 : 1.5), 35);
 
+        // Settling is detected from the camera's ACTUAL position each rendered
+        // frame, not only from moveEnd. moveEnd is swallowed when another camera
+        // animation interrupts this one — which happens when the scratchpad
+        // bridge's own flyTo (fired on a scratchpad push with a focus) starts
+        // mid-flight — and that was the cause of spurious "did not settle"
+        // timeouts. A position-based check is immune to that: we wait until the
+        // camera genuinely stops, whoever last moved it. moveEnd stays as a
+        // fast path, the timeout is only a backstop.
         var settled = false;
+        var lastPos = null, stable = 0, start = performance.now();
+        var removeEnd = null, removePost = null, pollTimer = null, timeoutTimer = null;
+        var EPS = 2.0;  // metres of positional tolerance between two samples
         var finish = function (ok, message) {
             if (settled) return;
             settled = true;
             if (typeof removeEnd === "function") removeEnd();
+            if (typeof removePost === "function") removePost();
+            if (pollTimer) clearInterval(pollTimer);
+            if (timeoutTimer) clearTimeout(timeoutTimer);
             reply(cmdId, ok, message ? { message: message } : {});
         };
-        var removeEnd = cesiumViewer.camera.moveEnd.addEventListener(function () { finish(true); });
-        setTimeout(function () { finish(false, "camera did not settle in time"); }, FLY_SETTLE_MS);
+        // Sample the camera position; call it often enough that the "stopped
+        // moving" verdict comes out promptly. postRender covers render-on
+        // demand (it only fires while frames are produced, so a 150 ms
+        // interval additionally guards the idle scene); together they make
+        // the check independent of Cesium's animation bookkeeping.
+        var sample = function () {
+            if (settled) return;
+            var p = cesiumViewer.camera.position;
+            if (!p) return;
+            var d = lastPos ? Cesium.Cartesian3.distance(p, lastPos) : 0;
+            lastPos = p.clone();
+            // Give a real fly time to begin (and a no-op time to reveal
+            // itself) before trusting "stopped moving"; then require a few
+            // consecutive still samples (~450 ms at 150 ms spacing).
+            if (performance.now() - start > 800 && d < EPS) {
+                if (++stable >= 3) finish(true);
+            } else {
+                stable = 0;
+            }
+        };
+        removeEnd = cesiumViewer.camera.moveEnd.addEventListener(function () { finish(true); });
+        removePost = cesiumViewer.scene.postRender.addEventListener(sample);
+        pollTimer = setInterval(sample, 150);
+        timeoutTimer = setTimeout(function () { finish(false, "camera did not settle in time"); }, FLY_SETTLE_MS);
 
         cesiumViewer.camera.flyToBoundingSphere(
             new Cesium.BoundingSphere(center, radius),
