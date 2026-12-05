@@ -17,6 +17,11 @@ published GitHub release notes and the commit history.
   "Screenshot N saved: <url>" line. A per-user command queue (`viz_commands.py`) bridges the web-UI
   process to the Cesium viewer iframe. Configurable via `CITYDB_SCREENSHOT_DIR` and
   `VIZ_COMMAND_TIMEOUT_S`. See `production/docs/viewer-screenshots.md`.
+- **Live scratchpad sync to the 3D viewer.** Scratchpad item changes (add / update / remove) are
+  now pushed to the viewer as soon as the responsible tool finishes — not only after the final
+  answer. Markers placed mid-turn are visible immediately (and a following remove undoes them on
+  the spot), so a "place marker → screenshot → remove marker" flow now works end-to-end, with the
+  marker actually visible in the screenshot.
 
 ## [1.2.2]
 

@@ -1378,7 +1378,23 @@ def _chat_turn(
                     )
                     if new_cache is not None:
                         cache_out = new_cache
-                yield history, history, trace_md, "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                # Live scratchpad sync: when a scratchpad tool just changed the
+                # user's items, push them to the viewer NOW — not only at the
+                # end of the turn. window._sendHighlight already forwards
+                # payload["scratchpad"] to the viewer, so the marker a tool adds
+                # mid-turn is drawn immediately (and a following remove tool
+                # undoes it) instead of waiting for the final answer. The
+                # buildings list is empty: this push is about the scratchpad
+                # layer only (an end-of-turn "clear" of the highlight is a
+                # harmless no-op while the answer is still being built).
+                if ENABLE_VIZ and scratch_last[0]:
+                    _sp = build_scratchpad_payload(ctx.user_id, scratch_focus)
+                    _live_hl = {"buildings": [], "centroid": None}
+                    if _sp is not None:
+                        _live_hl["scratchpad"] = _sp
+                else:
+                    _live_hl = _NO_HL
+                yield history, history, trace_md, "", gr.update(), _live_hl, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
 
             else:  # "final"
                 got_content = True

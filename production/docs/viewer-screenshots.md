@@ -15,6 +15,11 @@ order), shown in the chat, and included in the **PDF export**. The model's text 
 Typical request: *"Fly to the three tallest buildings, one after another, and take a screenshot
 of each"* → three captioned screenshots in the answer.
 
+Because scratchpad items are now synced to the viewer **live** (as soon as a scratchpad tool
+finishes, not only after the final answer), a flow like *"place a marker on the roof, take a
+screenshot, remove the marker again"* works end-to-end: the marker is already rendered when the
+screenshot is captured, and the removal is reflected in the viewer right away.
+
 ## How it works
 
 The chatbot runs as a ReAct agent **inside the web-UI process**, but the 3D viewer runs in a
