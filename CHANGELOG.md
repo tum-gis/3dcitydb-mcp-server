@@ -6,6 +6,18 @@ Both components are versioned together. The format is loosely based on
 with 1.2.0; the 1.0.x and 1.1.0 entries below were reconstructed from the
 published GitHub release notes and the commit history.
 
+## [Unreleased]
+
+### Added
+- **Viewer screenshots: `fly_to` + `capture_viewer_screenshot` tools.** When the 3D viewer is
+  enabled (`ENABLE_VIZ=true`), the agent can now fly the camera to a feature (`fly_to(objectids)`)
+  and capture the current viewer view as a JPEG (`capture_viewer_screenshot()`). Captures are
+  appended to the answer as **`Screenshot 1`, `Screenshot 2`, …**, shown in the chat and included
+  in the PDF export. The image bytes never enter the LLM context — the model only sees a short
+  "Screenshot N saved: <url>" line. A per-user command queue (`viz_commands.py`) bridges the web-UI
+  process to the Cesium viewer iframe. Configurable via `CITYDB_SCREENSHOT_DIR` and
+  `VIZ_COMMAND_TIMEOUT_S`. See `production/docs/viewer-screenshots.md`.
+
 ## [1.2.2]
 
 ### Changed

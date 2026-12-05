@@ -1211,6 +1211,88 @@ def _chat_turn(
     extra_tools = {spec["function"]["name"]: {"spec": spec, "run": _scratch_tool(spec["function"]["name"])}
                    for spec in scratchpad_tool_specs()}
 
+    # ── Viewer tools (fly_to / capture_viewer_screenshot) ─────────────────
+    # Offered only with a viewer. They run in THIS (web-UI) process, so they
+    # can enqueue a command into viz_commands.QUEUE and block on it; the
+    # browser's polling loop executes it in the Cesium iframe and acks it.
+    # Only a short line (a URL) ever comes back to the model — image bytes
+    # stay out of the LLM context (see docs/viewer-screenshots.md).
+    shot_urls: list[str] = []
+    if ENABLE_VIZ:
+        from webui import viz_commands
+        from webui.llm_utils import build_highlight_payload
+        _VIZ_CMD_TIMEOUT = float(os.environ.get("VIZ_COMMAND_TIMEOUT_S", "30"))
+        _shot_n = [0]
+
+        def _fly_tool(args: dict) -> str:
+            objectids = [str(o) for o in (args.get("objectids") or []) if str(o).strip()]
+            if not objectids:
+                return "Error: fly_to needs at least one objectid."
+            payload = build_highlight_payload(objectids)
+            centroid = payload.get("centroid")
+            if not centroid:
+                missing = len(payload.get("missing", []))
+                ntile = len(payload.get("not_tileable", []))
+                detail = []
+                if missing: detail.append(f"{missing} not found in the database")
+                if ntile: detail.append(f"{ntile} have no geometry to fly to")
+                return ("Error: no camera target — " +
+                        ("; ".join(detail) if detail else "none of the ids are tileable") + ".")
+            result = viz_commands.QUEUE.run(ctx.user_id, viz_commands.CMD_FLY,
+                                            {"centroid": centroid}, _VIZ_CMD_TIMEOUT)
+            if not result.get("ok"):
+                return f"Error: {result.get('message', 'the 3D viewer did not respond')}."
+            return "OK: the 3D viewer has flown to the given feature(s)."
+
+        def _capture_tool(args: dict) -> str:
+            _shot_n[0] += 1
+            filename = f"{ctx.turn_id}-{_shot_n[0]}.jpg"
+            result = viz_commands.QUEUE.run(ctx.user_id, viz_commands.CMD_SCREENSHOT,
+                                            {"filename": filename}, _VIZ_CMD_TIMEOUT)
+            if not result.get("ok"):
+                _shot_n[0] -= 1
+                return (f"Error: {result.get('message', 'could not capture the 3D viewer')} "
+                        "(the viewer may not be active — import data first, or the tab is "
+                        "closed/hidden).")
+            url = result.get("url")
+            if not url:
+                return "Error: the screenshot was taken but could not be stored on the server."
+            shot_urls.append(url)
+            n = _shot_n[0]
+            return (f"Screenshot {n} saved: {url} (reference it in your answer as "
+                    f'"Screenshot {n}")')
+
+        extra_tools["fly_to"] = {"spec": {"type": "function", "function": {
+            "name": "fly_to",
+            "description": (
+                "Fly the 3D viewer's camera to the given feature(s) and wait until it has "
+                "arrived. Takes a list of GML objectids. Use it BEFORE capture_viewer_screenshot "
+                "to frame a feature, then capture. It does not highlight — it only moves the "
+                "camera. If the ids are not found or have no geometry, it reports an error."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "objectids": {"type": "array", "items": {"type": "string"},
+                                  "description": "GML objectids (f.objectid) to fly to."},
+                },
+                "required": ["objectids"],
+            },
+        }}, "run": _fly_tool}
+
+        extra_tools["capture_viewer_screenshot"] = {"spec": {"type": "function", "function": {
+            "name": "capture_viewer_screenshot",
+            "description": (
+                "Capture the current 3D viewer view as an image and attach it to the answer. "
+                "No parameters — it captures exactly what the viewer shows now (position the "
+                "camera first with fly_to). Returns a short line 'Screenshot N saved: <url>' "
+                "that you reference in your answer; the image itself is shown to the user and "
+                "exported to PDF, but never enters the conversation context. Call it once per "
+                "view you want to keep. Fails clearly if the viewer is not active."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        }}, "run": _capture_tool}
+
     # ── Main agentic loop (single dispatcher call) ─────────────────────────────
     try:
         for event, data in stream_chat_turn(
@@ -1422,6 +1504,18 @@ def _chat_turn(
     # Long result: the model showed 5 rows (RULE 1); attach the whole list.
     full_result = format_full_result(last_query_raw[0])
     history[-1][1] = clean + full_result
+    # Screenshots captured this turn: append them (in capture order) to the
+    # answer the user sees and that exports to PDF. The image BYTES never enter
+    # the LLM context — only the short "Screenshot N saved: <url>" tool lines
+    # the model already saw. The markdown here is tiny, so it's safe even if the
+    # display history re-enters context next turn (it lets the model refer back
+    # to "Screenshot 1" on a follow-up).
+    if shot_urls:
+        shots_md = "\n\n".join(
+            f"![Screenshot {i}]({url})" for i, url in enumerate(shot_urls, 1)
+        )
+        history[-1][1] += "\n\n" + shots_md
+        print(f"[viz] appending {len(shot_urls)} screenshot(s) to the answer", flush=True)
     updated_log_history = list(log_history) + [{"query": user_message, "trace": trace_md}]
     display_history = _history_with_duration(history, answer_started)
     _n = len(updated_log_history)
@@ -2160,6 +2254,20 @@ _PRINT_CSS = """
     padding-bottom: 6px;
     margin-top: 8px;
     margin-bottom: 14px;
+  }
+
+  /* Viewer screenshots appended to the answer: keep each on one page and
+     sized to the bubble. !important to override Gradio's markdown img max. */
+  .message-row img[src^="/screenshots/"],
+  .message-wrap img[src^="/screenshots/"] {
+    display: block !important;
+    max-width: 100% !important;
+    height: auto !important;
+    margin: 8px 0 !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 6px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
 """
@@ -3325,6 +3433,51 @@ async (_win, _event_data) => {
     }
     if (payload && payload.scratchpad) window._sendScratchpad(payload.scratchpad);
   };
+  // ── Viewer command loop (screenshot-bridge.js): fly_to / capture ──────────
+  // The blocking agent tools (fly_to, capture_viewer_screenshot) enqueue a
+  // command and wait. This loop polls /viz/commands for our user id, runs the
+  // command in the Cesium iframe via postMessage, and posts the iframe's
+  // "viz-result" reply back to /viz/ack. Only one command is in flight at a
+  // time (the server FIFOs them), so a single sequential poller is enough.
+  var _vizCmdInFlight = false;
+  function _vizUserId() {
+    try { return localStorage.getItem("citydb_user_id") || ""; } catch (e) { return ""; }
+  }
+  async function _vizPollOnce() {
+    var uid = _vizUserId();
+    if (!uid) return;
+    var res;
+    try { res = await fetch("/viz/commands?user=" + encodeURIComponent(uid)); }
+    catch (e) { return; }
+    if (!res.ok) return;
+    var body = await res.json();
+    var cmd = body && body.cmd;
+    if (!cmd) return;
+    var target = vizWindow();
+    if (!target) return;  // iframe not up yet; retried on the next poll
+    _vizCmdInFlight = true;
+    try {
+      if (cmd.type === "fly") target.postMessage(
+        { type: "fly", cmd_id: cmd.cmd_id, centroid: cmd.payload.centroid },
+        window.location.origin);
+      else if (cmd.type === "screenshot") target.postMessage(
+        { type: "screenshot", cmd_id: cmd.cmd_id }, window.location.origin);
+    } finally { _vizCmdInFlight = false; }
+  }
+  // Exposed on window (like _sendHighlight / _sendScratchpad) so the viewer
+  // -> parent message listener below can call it; this script is a module, so
+  // a bare `function _vizAck` would be local to this scope and invisible there.
+  window._vizAck = function (data) {
+    var uid = _vizUserId();
+    fetch("/viz/ack", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user: uid, cmd_id: data.cmd_id, ok: !!data.ok,
+                             message: data.message || null,
+                             image: data.type === "viz-result" ? data.image || null : null }),
+    }).catch(function () {});
+  }
+  window.__vizPollTimer = setInterval(_vizPollOnce, 400);
   // Spatial scratchpad (scratchpad-bridge.js): the user's saved items. The
   // last list is kept, so a viewer that loads later can ask for it again.
   window._sendScratchpad = function (payload) {
@@ -3389,6 +3542,10 @@ async (_win, _event_data) => {
       // "I'm done, take me to the chat" — move focus to the message box.
       var input = document.querySelector("#msg-input textarea");
       if (input) input.focus();
+    } else if (data.type === "viz-result") {
+      // A viewer command (fly / screenshot) finished; ack it to the server so
+      // the blocking agent tool can return. (screenshot-bridge.js)
+      if (window._vizAck) window._vizAck(data);
     }
   });
 }
@@ -4576,6 +4733,75 @@ if __name__ == "__main__":
             except Exception as exc:
                 print(f"[viz] /api/selection-info failed: {exc}", flush=True)
                 return JSONResponse({"error": str(exc)})
+
+        # ── viewer screenshots (screenshot-bridge.js) ──────────────────────
+        # The chat page polls /viz/commands for the next viewer command for its
+        # user id, runs it in the Cesium iframe, and posts the result back to
+        # /viz/ack (a screenshot arrives as a data URL). Acks resolve the
+        # blocking agent tool (viz_commands.QUEUE). Images are stored under
+        # data/screenshots/<user>/ and served at /screenshots.
+        from webui import viz_commands
+        from webui.session import _valid_user_id
+        from webui.importer import DATA_DIR
+        _SCREENSHOT_DIR = os.environ.get(
+            "CITYDB_SCREENSHOT_DIR", os.path.join(DATA_DIR, "screenshots"))
+        _MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024  # a 1024px JPEG is ~100-200 KB; cap generously
+
+        def _store_screenshot(user: str, filename: str, data_url: str) -> str | None:
+            """Write an acked screenshot to disk; return the served URL path,
+            or None on any failure (the ack still succeeds, the tool just gets
+            no usable image). ``filename`` comes from the server, not the
+            browser, so it is already safe; re-validate defensively."""
+            import base64, re
+            if _valid_user_id(user) is None or \
+               not re.fullmatch(r"[A-Za-z0-9_.\-]{1,120}\.jpg", filename):
+                return None
+            m = re.match(r"^data:image/(?:jpeg|jpg|png);base64,(.+)$", data_url or "", re.DOTALL)
+            if not m:
+                return None
+            raw = base64.b64decode(m.group(1), validate=True)
+            if not (0 < len(raw) <= _MAX_SCREENSHOT_BYTES):
+                return None
+            try:
+                dest = os.path.join(_SCREENSHOT_DIR, user, filename)
+                # keep the resolved path inside the screenshot dir
+                if not os.path.realpath(dest).startswith(os.path.realpath(_SCREENSHOT_DIR)):
+                    return None
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "wb") as fh:
+                    fh.write(raw)
+            except Exception as exc:
+                print(f"[viz] screenshot store failed: {exc}", flush=True)
+                return None
+            return f"/screenshots/{user}/{filename}"
+
+        if os.path.isdir(DATA_DIR):
+            os.makedirs(_SCREENSHOT_DIR, exist_ok=True)
+            fastapi_app.mount(
+                "/screenshots",
+                _NoCacheStaticFiles(directory=_SCREENSHOT_DIR, html=False),
+                name="screenshots")
+
+        @fastapi_app.get("/viz/commands")
+        def _viz_commands(user: str = ""):
+            uid = _valid_user_id(user)
+            cmd = viz_commands.QUEUE.next_pending(uid) if uid else None
+            return JSONResponse({"cmd": cmd})
+
+        @fastapi_app.post("/viz/ack")
+        def _viz_ack(payload: dict):
+            user = _valid_user_id(payload.get("user") or "") or ""
+            cmd_id = str(payload.get("cmd_id") or "")
+            ok = bool(payload.get("ok"))
+            image = payload.get("image") or None
+            message = payload.get("message") or None
+            url = None
+            if ok and image:
+                meta = viz_commands.QUEUE.payload_of(cmd_id) or {}
+                url = _store_screenshot(user, meta.get("filename") or "", image)
+            accepted = viz_commands.QUEUE.ack(cmd_id, ok, image=image,
+                                             message=message, url=url)
+            return JSONResponse({"accepted": accepted})
 
         demo.queue(default_concurrency_limit=_WEBUI_CONCURRENCY)
         fastapi_app = gr.mount_gradio_app(fastapi_app, demo, path="/")

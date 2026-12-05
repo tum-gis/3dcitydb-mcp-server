@@ -1,5 +1,12 @@
 # Idea: 3D Viewer Screenshots as MCP Tools — Capturing the Cesium View into the Chat and PDF Export
 
+> **Status (v1): implemented.** `fly_to` and `capture_viewer_screenshot` ship as two **extra
+> web-UI (ReAct) tools** — *not* MCP tools on `server.py`, because the web-UI and the MCP server
+> are separate processes (the server is a per-call stdio subprocess, so an in-memory queue in
+> `server.py` is unreachable from the browser). The command queue therefore lives in the web-UI
+> process. See the implemented documentation in **[`viewer-screenshots.md`](viewer-screenshots.md)**.
+> The items under "follow-up ideas" (§10) below remain future work.
+
 ## Status: proposed
 
 Let the agent capture **screenshots of the 3D viewer** (just the Cesium view, nothing else)
