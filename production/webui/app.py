@@ -66,6 +66,7 @@ from webui.model_profiles import profile_for_model
 from webui.session import (
     begin_turn, end_turn, stop_session, register_user, forget_session,
     touch_user, start_purge_timer, register_purge_hook, user_for,
+    next_shot_number, undo_shot_number, reset_shot_counter,
 )
 from webui.mcp_client import (
     assemble_system_prompt_sync, run_tool_sync, list_tools_sync,
@@ -1222,7 +1223,6 @@ def _chat_turn(
         from webui import viz_commands
         from webui.llm_utils import build_highlight_payload
         _VIZ_CMD_TIMEOUT = float(os.environ.get("VIZ_COMMAND_TIMEOUT_S", "30"))
-        _shot_n = [0]
 
         def _fly_tool(args: dict) -> str:
             # Return JSON (not a plain string): every extra tool's raw output is
@@ -1252,20 +1252,26 @@ def _chat_turn(
             # JSON, same reason as _fly_tool (see there): keeps a successful
             # capture out of the "error" path. The message carries the "refer to
             # it as Screenshot N" instruction the model is told to follow.
-            _shot_n[0] += 1
-            filename = f"{ctx.turn_id}-{_shot_n[0]}.jpg"
+            # N is a per-user, per-SESSION counter (session.next_shot_number),
+            # not a per-turn one: consecutive queries in the same conversation
+            # continue the numbering (Screenshot 1, then Screenshot 2, …).
+            # It restarts at 1 on a new session (reload / new tab) or when the
+            # user presses "New conversation". The file name embeds the session
+            # number (plus the turn id) so names stay unique across turns.
+            n = next_shot_number(ctx.user_id, ctx.session_id)
+            filename = f"{ctx.turn_id}-{n}.jpg"
             result = viz_commands.QUEUE.run(ctx.user_id, viz_commands.CMD_SCREENSHOT,
                                             {"filename": filename}, _VIZ_CMD_TIMEOUT)
             if not result.get("ok"):
-                _shot_n[0] -= 1
+                undo_shot_number(ctx.user_id)
                 return json.dumps({"error": result.get('message', 'could not capture the 3D viewer')
                                    + " (the viewer may not be active — import data first, or the "
                                      "tab is closed/hidden)"})
             url = result.get("url")
             if not url:
+                undo_shot_number(ctx.user_id)
                 return json.dumps({"error": "the screenshot was taken but could not be stored on the server"})
-            shot_urls.append(url)
-            n = _shot_n[0]
+            shot_urls.append((url, n))
             return json.dumps({"message": f"Screenshot {n} saved: {url} (reference it in your "
                                           f"answer as \"Screenshot {n}\")"})
 
@@ -1540,15 +1546,18 @@ def _chat_turn(
         # Defense in depth: some models write the screenshot markdown
         # themselves despite RULE 8. Strip a copy of an image we are about
         # to append (dedup) so the picture never shows twice.
-        for url in shot_urls:
+        for url, _n in shot_urls:
             _pat = re.compile(
                 r"!\[[^\]]*\]\(\s*" + re.escape(url) + r"\s*\)[ \t]*\n?"
             )
             if _pat.search(clean):
                 clean = _pat.sub("", clean).rstrip()
                 print(f"[viz] stripped model-written duplicate of {url}", flush=True)
+        # Each URL carries the SESSION screenshot number (1, 2, 3, … across
+        # the whole conversation), so the caption matches what the model
+        # told the user and stays consecutive across successive queries.
         shots_md = "\n\n".join(
-            f"![Screenshot {i}]({url})" for i, url in enumerate(shot_urls, 1)
+            f"![Screenshot {n}]({url})" for url, n in shot_urls
         )
         history[-1][1] = clean + full_result + "\n\n" + shots_md
         print(f"[viz] appending {len(shot_urls)} screenshot(s) to the answer", flush=True)
@@ -4545,7 +4554,12 @@ def build_ui() -> gr.Blocks:
                 new_page,
             )
 
-        def clear_chat(provider: str = "", model: str = "", prompt_mode: str = "auto", num_ctx_label: str = _CTX_DEFAULT):
+        def clear_chat(provider: str = "", model: str = "", prompt_mode: str = "auto", num_ctx_label: str = _CTX_DEFAULT, request: gr.Request = None):
+            # A cleared context is a fresh conversation for the user: the
+            # viewer-screenshot numbering starts at 1 again.
+            _sid = getattr(request, "session_hash", None)
+            if _sid:
+                reset_shot_counter(user_for(_sid))
             effective_compact, _ = _resolve_compact(prompt_mode, provider, model)
             sp = _get_system_prompt(compact=effective_compact)
             base_msgs = [{"role": "system", "content": _system_message_content(sp)}]

@@ -24,6 +24,10 @@ published GitHub release notes and the commit history.
   marker actually visible in the screenshot.
 
 ### Changed
+- **Consecutive screenshot numbers within a conversation.** `capture_viewer_screenshot`
+  now numbers its captures per conversation instead of per answer: the screenshot in a
+  second query is "Screenshot 2", not "Screenshot 1" again. The counter restarts at 1 on
+  a new session (page reload / new tab) or when the user presses "New conversation".
 - **Larger viewer screenshots in the chat.** Screenshot images now fill the
   message width (capped at 760 px) instead of Gradio's default ~387 px square
   cap, and keep their aspect ratio. In a narrow chat column they simply scale

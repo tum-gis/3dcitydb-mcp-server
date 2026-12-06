@@ -10,7 +10,10 @@ extra chat tools are offered (only when the viewer is enabled):
 
 The captured image is appended to the answer as **`Screenshot 1`, `Screenshot 2`, …** (in capture
 order), shown in the chat, and included in the **PDF export**. The model's text can refer to
-"Screenshot 1" and the user sees the picture directly below it.
+"Screenshot 1" and the user sees the picture directly below it. The numbering is
+**per conversation, not per answer**: successive queries that each capture a screenshot
+continue the count (Screenshot 1, then Screenshot 2, …). It starts at 1 again only when the
+user begins a new session (page reload / new tab) or presses **New conversation**.
 
 Typical request: *"Fly to the three tallest buildings, one after another, and take a screenshot
 of each"* → three captioned screenshots in the answer.
@@ -45,7 +48,7 @@ endpoint and stored on the server; they **never pass through the web-UI process'
 The model only ever sees a short tool-result line:
 
 ```
-Screenshot 1 saved: /screenshots/<user>/<turn>-1.jpg (reference it as "Screenshot 1")
+Screenshot 2 saved: /screenshots/<user>/<turn>-2.jpg (reference it as "Screenshot 2")
 ```
 
 A ~500 KB image would burn ~130 k tokens of context; the design above keeps that out entirely. The

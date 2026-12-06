@@ -74,6 +74,11 @@ class UserContext:
 _lock = threading.Lock()
 _users: dict[str, str] = {}
 _turns: dict[str, TurnControl] = {}
+# Per-user viewer-screenshot counter (Screenshot 1, 2, 3, …) plus the
+# session that last captured, so a fresh session (reload / new tab) for the
+# same user starts the numbering at 1 again.
+_shots: dict[str, int] = {}
+_shot_sessions: dict[str, str] = {}
 
 
 def register_user(session_id: str, raw_user_id=None) -> str:
@@ -93,10 +98,43 @@ def user_for(session_id: str) -> str:
 
 def forget_session(session_id: str) -> None:
     with _lock:
-        _users.pop(session_id, None)
+        user_id = _users.pop(session_id, None)
         turn = _turns.pop(session_id, None)
+        if user_id is not None:
+            _shots.pop(user_id, None)
+            _shot_sessions.pop(user_id, None)
     if turn is not None:
         turn.stop()
+
+
+def next_shot_number(user_id: str, session_id: str) -> int:
+    """The next viewer-screenshot number for a user (1, 2, 3, …).
+
+    Counts per user across turns, and restarts at 1 when the user appears in
+    a *different* session (page reload / new tab) — the web UI's "new
+    session" boundary. In-memory only: a server restart also starts at 1."""
+    with _lock:
+        if _shot_sessions.get(user_id) not in (None, session_id):
+            _shots[user_id] = 0
+        _shot_sessions[user_id] = session_id
+        _shots[user_id] = _shots.get(user_id, 0) + 1
+        return _shots[user_id]
+
+
+def undo_shot_number(user_id: str) -> None:
+    """Give back the last allocated number (a capture that failed)."""
+    with _lock:
+        if _shots.get(user_id, 0) > 0:
+            _shots[user_id] -= 1
+
+
+def reset_shot_counter(user_id: str | None) -> None:
+    """Restart a user's screenshot numbering at 1 (e.g. the web UI's
+    "New conversation" button, which clears the chat context)."""
+    if not user_id:
+        return
+    with _lock:
+        _shots[user_id] = 0
 
 
 def begin_turn(session_id: str) -> tuple[UserContext, TurnControl]:
