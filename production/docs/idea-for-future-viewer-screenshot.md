@@ -7,7 +7,7 @@
 > process. See the implemented documentation in **[`viewer-screenshots.md`](viewer-screenshots.md)**.
 > The items under "follow-up ideas" (§10) below remain future work.
 
-## Status: proposed
+## Status: implemented (v1)
 
 Let the agent capture **screenshots of the 3D viewer** (just the Cesium view, nothing else)
 via MCP tools and have them embedded into the generated answer — visible in the chat window and
