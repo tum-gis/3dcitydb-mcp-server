@@ -24,6 +24,12 @@ published GitHub release notes and the commit history.
   marker actually visible in the screenshot.
 
 ### Changed
+- **Highlighting no longer waits for the story summary.** The answer is now
+  delivered together with the 3D highlight (camera flies off immediately),
+  while the optional "how the answer was found" distillation runs after the
+  answer is on screen and is delivered as a follow-up log entry — saving the
+  whole distillation time (seconds to minutes on local models) before the
+  viewer reacts.
 - **Consecutive screenshot numbers within a conversation.** `capture_viewer_screenshot`
   now numbers its captures per conversation instead of per answer: the screenshot in a
   second query is "Screenshot 2", not "Screenshot 1" again. The counter restarts at 1 on

@@ -1492,34 +1492,6 @@ def _chat_turn(
     turn_transcript = _build_reasoning_transcript(collected_events)
     reasoning_history = reasoning_history + [turn_transcript or None]
 
-    # Distilled "how the answer was found" story. Runs synchronously —
-    # one extra blocking generation per tool-using turn. Best-effort:
-    # keeps state aligned on failure and logs the outcome.
-    if add_story and provider in ("ollama", "openai"):
-        if any(e == "tool_call" for e, _ in collected_events):
-            story_transcript = _build_reasoning_transcript(collected_events)
-            if story_transcript:
-                if provider == "openai":
-                    story, story_error = _runtime_summarize_story_openai(
-                        story_transcript, user_message, model
-                    )
-                else:
-                    story, story_error = _runtime_summarize_story_ollama(
-                        story_transcript, user_message, model, num_ctx
-                    )
-                if story:
-                    story_history = story_history + [story]
-                    quoted = story.replace("\n", "\n> ")
-                    trace_md = log(f"📖 **Distilled story added to context:**\n\n> {quoted}")
-                else:
-                    story_history = story_history + [None]
-                    trace_md = log(f"📖 **Story distillation skipped:** {story_error}")
-            else:
-                story_history = story_history + [None]
-        else:
-            # No tool calls this turn — nothing to distill.
-            story_history = story_history + [None]
-
     trace_md = log("✅ **Final answer delivered**")
     # Strip anything the model generated itself despite RULE 7 (a self-
     # imitated "How I solved it" section) so it never re-enters the context
@@ -1561,6 +1533,12 @@ def _chat_turn(
         )
         history[-1][1] = clean + full_result + "\n\n" + shots_md
         print(f"[viz] appending {len(shot_urls)} screenshot(s) to the answer", flush=True)
+    # First final yield: the answer is complete, so deliver it TOGETHER WITH
+    # the highlight payload — the browser highlights and flies the camera
+    # immediately, without waiting for the optional story distillation
+    # below (an extra blocking generation that can take a long while on
+    # local models). _n is already the final log-page count; the second
+    # yield only re-sends trace/state, not the highlight payload.
     updated_log_history = list(log_history) + [{"query": user_message, "trace": trace_md}]
     display_history = _history_with_duration(history, answer_started)
     _n = len(updated_log_history)
@@ -1571,6 +1549,52 @@ def _chat_turn(
         updated_log_history,
         1,
         _log_nav_html(1, _n),
+        gr.update(interactive=_n > 1),
+        gr.update(interactive=False),
+        cache_out,
+        reasoning_history,
+        story_history,
+    )
+    # Optional story distillation — AFTER the answer is on screen and the
+    # camera has started flying. One extra blocking generation per
+    # tool-using turn. Best-effort: keeps state aligned on failure and
+    # logs the outcome. Skipped if the user hit Stop in the meantime.
+    if add_story and provider in ("ollama", "openai") and not turn.stopped():
+        if any(e == "tool_call" for e, _ in collected_events):
+            story_transcript = _build_reasoning_transcript(collected_events)
+            if story_transcript:
+                if provider == "openai":
+                    story, story_error = _runtime_summarize_story_openai(
+                        story_transcript, user_message, model
+                    )
+                else:
+                    story, story_error = _runtime_summarize_story_ollama(
+                        story_transcript, user_message, model, num_ctx
+                    )
+                if story:
+                    story_history = story_history + [story]
+                    quoted = story.replace("\n", "\n> ")
+                    trace_md = log(f"📖 **Distilled story added to context:**\n\n> {quoted}")
+                else:
+                    story_history = story_history + [None]
+                    trace_md = log(f"📖 **Story distillation skipped:** {story_error}")
+            else:
+                story_history = story_history + [None]
+        else:
+            # No tool calls this turn — nothing to distill.
+            story_history = story_history + [None]
+    else:
+        story_history = story_history + [None]
+    # Second final yield: deliver the (possibly updated) trace and story
+    # state. _NO_HL keeps the browser from re-triggering the highlight
+    # fly-to; only the trace panel and the state widgets change.
+    yield (
+      history, history, trace_md, "",
+        gr.update(visible=False),
+        _NO_HL, _NO_CTX,
+        gr.update(),
+        1,
+        gr.update(),
         gr.update(interactive=_n > 1),
         gr.update(interactive=False),
         cache_out,
