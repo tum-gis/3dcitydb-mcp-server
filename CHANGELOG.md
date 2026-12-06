@@ -68,6 +68,12 @@ published GitHub release notes and the commit history.
   and waits for it to hold still) instead of relying on Cesium's `moveEnd`
   event, which is swallowed when another camera animation (e.g. the scratchpad
   auto-focus after saving a group) interrupts the flight.
+- **`camera_look` facing the wrong way (180°).** `doLook` called
+  `headingPitchFrom(target, fromLLA)` — with the two arguments swapped — so the
+  camera was oriented from the look-at point back toward its own position,
+  i.e. facing directly away from the requested target. It now calls
+  `headingPitchFrom(fromLLA, target)`, so "stand on X and look at Y" points the
+  camera at Y as intended.
 - **`camera_zoom` drifting the view direction without a prior `fly_to`.**
   When no view target was remembered (e.g. the user scrolled manually), the
   fallback target was synthesized by projecting the look direction only the

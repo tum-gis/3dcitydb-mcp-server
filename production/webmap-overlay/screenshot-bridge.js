@@ -426,7 +426,9 @@
             long: parseFloat(position.long),
             height_m: (position.height_m == null) ? tilesetHeight() : parseFloat(position.height_m)
         };
-        var angles = headingPitchFrom(target, fromLLA);
+        // Look FROM the camera position AT the target: headingPitchFrom(from, to)
+        // points from its first arg toward its second, so the camera comes first.
+        var angles = headingPitchFrom(fromLLA, target);
         var pos = Cesium.Cartesian3.fromDegrees(fromLLA.long, fromLLA.lat, fromLLA.height_m);
         flyToPose(cmdId, pos, angles.heading, angles.pitch, 2.0,
             function (ok) { if (ok) lastTarget = target; });
