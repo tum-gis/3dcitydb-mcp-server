@@ -1727,9 +1727,11 @@ def _chat_turn(
     updated_log_history = list(log_history) + [{"query": user_message, "trace": trace_md}]
     display_history = _history_with_duration(history, answer_started)
     _n = len(updated_log_history)
+    # Stop button stays visible here: the optional story distillation below
+    # is still running and the user should be able to cancel it.
     yield (
       display_history, history, trace_md, "",
-        gr.update(visible=False),
+        gr.update(),
         highlight_payload, ctx_bar_html,
         updated_log_history,
         1,

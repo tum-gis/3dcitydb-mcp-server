@@ -44,7 +44,10 @@ published GitHub release notes and the commit history.
   while the optional "how the answer was found" distillation runs after the
   answer is on screen and is delivered as a follow-up log entry — saving the
   whole distillation time (seconds to minutes on local models) before the
-  viewer reacts.
+  viewer reacts. The **Stop button now stays visible** for as long as that
+  distillation is still running (it used to hide as soon as the answer was on
+  screen), and is hidden only once every output of the turn — including the
+  story summary — has been generated.
 - **Consecutive screenshot numbers within a conversation.** `capture_viewer_screenshot`
   now numbers its captures per conversation instead of per answer: the screenshot in a
   second query is "Screenshot 2", not "Screenshot 1" again. The counter restarts at 1 on
