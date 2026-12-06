@@ -3854,7 +3854,29 @@ def build_ui() -> gr.Blocks:
         .dark .mermaid-tool-btn { background: #1e293b; color: #cbd5e1; border-color: #334155; }
         .dark .mermaid-tool-btn:hover { background: #334155; }
 
-        /* NOTE: the @media print / PDF-export styles are injected at runtime
+                /* Viewer screenshots in the chat: show them larger.
+                   Gradio's default chatbot CSS caps every markdown image at a ~387 px
+                   square (max-width AND max-height), so a capture is squeezed into a
+                   squarish thumbnail even when the bubble has plenty of horizontal
+                   room. Screenshots are the one image kind that is always a
+                   full-viewport capture, so let them fill the bubble width (capped at
+                   760 px) and drop the height cap so the aspect ratio is preserved.
+                   In a narrow column they simply stay 100 % of that column, so this
+                   only visibly enlarges them when there is room. */
+                .message-row img[src^="/screenshots/"],
+                .message-wrap img[src^="/screenshots/"] {
+                    width: 100% !important;
+                    max-width: 760px !important;
+                    max-height: none !important;
+                    height: auto !important;
+                    margin: 6px auto !important;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 6px;
+                }
+                .dark .message-row img[src^="/screenshots/"],
+                .dark .message-wrap img[src^="/screenshots/"] { border-color: #334155; }
+
+                /* NOTE: the @media print / PDF-export styles are injected at runtime
            as an unscoped <style> element via _RESIZE_JS (see _PRINT_CSS above).
            Gradio's gr.Blocks(css=...) rewrites every selector to be scoped
            under .gradio-container .contain and drops @page rules, which would

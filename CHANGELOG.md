@@ -23,6 +23,12 @@ published GitHub release notes and the commit history.
   the spot), so a "place marker → screenshot → remove marker" flow now works end-to-end, with the
   marker actually visible in the screenshot.
 
+### Changed
+- **Larger viewer screenshots in the chat.** Screenshot images now fill the
+  message width (capped at 760 px) instead of Gradio's default ~387 px square
+  cap, and keep their aspect ratio. In a narrow chat column they simply scale
+  down, so the change is only visible when there is horizontal room.
+
 ### Fixed
 - **`fly_to` "camera did not settle in time" errors.** Settle detection in the
   viewer bridge is now position-based (samples the camera position every frame
