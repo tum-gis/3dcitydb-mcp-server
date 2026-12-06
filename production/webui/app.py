@@ -1192,11 +1192,18 @@ def _chat_turn(
     scratch_focus: list[str] = []
     scratch_last = [False]  # was the latest tool call a scratchpad change?
     last_query_raw = [""]   # full result of the latest run_query (for the attached list)
+    # Set when a camera command succeeds; RESET by run_query. If the last
+    # meaningful action of the turn was camera movement, the end-of-turn
+    # highlight must not re-fly the camera (that would undo the deliberate
+    # pose); if a query result came afterwards, the camera legitimately
+    # follows those results.
+    _camera_touched = [False]
 
     def _run_query_tool(sql: str) -> str:
         raw = run_tool_sync("run_query", {"sql": sql}, ctx=ctx.to_tool_ctx())
         scratch_last[0] = False
         last_query_raw[0] = raw
+        _camera_touched[0] = False  # a new result list is what to focus on
         return raw
 
     # The scratchpad tools: MCP tool calls with this user's context, offered
@@ -1221,7 +1228,7 @@ def _chat_turn(
     shot_urls: list[str] = []
     if ENABLE_VIZ:
         from webui import viz_commands
-        from webui.llm_utils import build_highlight_payload
+        from webui.llm_utils import build_highlight_payload, build_camera_target, _add_base_m
         _VIZ_CMD_TIMEOUT = float(os.environ.get("VIZ_COMMAND_TIMEOUT_S", "30"))
 
         def _fly_tool(args: dict) -> str:
@@ -1242,10 +1249,12 @@ def _chat_turn(
                 if ntile: detail.append(f"{ntile} have no geometry to fly to")
                 return json.dumps({"error": "no camera target — " +
                                        ("; ".join(detail) if detail else "none of the ids are tileable")})
+            _add_base_m(centroid, objectids)   # base_m → pedestrian camera preset
             result = viz_commands.QUEUE.run(ctx.user_id, viz_commands.CMD_FLY,
                                             {"centroid": centroid}, _VIZ_CMD_TIMEOUT)
             if not result.get("ok"):
                 return json.dumps({"error": result.get('message', 'the 3D viewer did not respond')})
+            _camera_touched[0] = True  # camera moved: don't undo it at end of turn
             return json.dumps({"message": "the 3D viewer has flown to the given feature(s)"})
 
         def _capture_tool(args: dict) -> str:
@@ -1308,6 +1317,154 @@ def _chat_turn(
             ),
             "parameters": {"type": "object", "properties": {}},
         }}, "run": _capture_tool}
+
+        # ── Camera tools (zoom / view / look) ───────────────────────────────
+        # Fine-grained camera control beyond fly_to. The heavy lifting happens
+        # in the viewer (screenshot-bridge.js): angles are heading (0=N,
+        # clockwise) + pitch (negative = looking down) + roll 0, so the
+        # horizon never tilts. Every tool returns JSON (see _fly_tool).
+
+        def _camera_tool(cmd_type: str, prepare=None):
+            def run(args: dict) -> str:
+                payload = dict(args or {})
+                if prepare is not None:
+                    err = prepare(payload)
+                    if err:
+                        return json.dumps({"error": err})
+                result = viz_commands.QUEUE.run(ctx.user_id, cmd_type,
+                                                payload, _VIZ_CMD_TIMEOUT)
+                if not result.get("ok"):
+                    return json.dumps({"error": result.get(
+                        "message", "the 3D viewer did not respond")})
+                _camera_touched[0] = True  # camera moved: don't undo it at end of turn
+                return json.dumps({"message": "the 3D viewer camera has been adjusted"})
+            return run
+
+        def _view_prepare(payload: dict) -> str | None:
+            # camera_view may name objectids to frame; the bridge only knows the
+            # resolved centroid, so resolve them here (same path as fly_to).
+            objectids = [str(o) for o in (payload.get("objectids") or []) if str(o).strip()]
+            payload.pop("objectids", None)
+            if objectids:
+                centroid = build_camera_target(objectids)
+                if not centroid:
+                    return ("no camera target — none of the given objectids have "
+                            "geometry in the database")
+                payload["centroid"] = centroid
+            return None
+
+        extra_tools["camera_zoom"] = {"spec": {"type": "function", "function": {
+            "name": "camera_zoom",
+            "description": (
+                "Move the 3D viewer camera closer to (zoom_m > 0) or farther from "
+                "(zoom_m < 0) what it is currently looking at, keeping the current "
+                "view angle. Works right after fly_to OR on the current view without "
+                "any prior fly (e.g. after the user scrolled manually). Use "
+                "fly_to for 'show me X', camera_zoom for 'zoom in/out'. "
+                "Returns a short confirmation line; the viewer moves and the "
+                "change is visible immediately."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "zoom_m": {"type": "number",
+                               "description": "Metres to move. Positive = closer "
+                                              "(e.g. 100 = 100 m nearer), "
+                                              "negative = farther (e.g. -500)."},
+                },
+                "required": ["zoom_m"],
+            },
+        }}, "run": _camera_tool(viz_commands.CMD_ZOOM)}
+
+        extra_tools["camera_view"] = {"spec": {"type": "function", "function": {
+            "name": "camera_view",
+            "description": (
+                "Change the 3D viewer's viewing angle around the current target "
+                "(objectids, or the feature(s) just flown to, or the current "
+                "look point). Pick ONE mode: "
+                "(1) preset view — 'north'/'south'/'east'/'west' (camera placed "
+                "in that compass direction looking at the target), 'pedestrian' "
+                "(eye level 1.7 m below the target, looking horizontally), "
+                "'steep' (looking down from ~60°) or 'top' (looking down from ~75°); "
+                "(2) explicit heading (degrees from North, clockwise: 0=N, 90=E, "
+                "180=S, 270=W) and/or pitch in degrees (negative = looking down, "
+                "0 = horizontal); "
+                "(3) RELATIVE adjustment of the current angle: turn_deg (positive = "
+                "rotate right, negative = rotate left) and/or pitch_deg "
+                "(positive = look further up, negative = look further down) — "
+                "e.g. 'turn the view 20° to the right', 'look a bit further up'. "
+                "The roll is always 0, so the horizon never tilts. Returns a "
+                "short confirmation line."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "view": {"type": "string",
+                             "description": "Preset: north | south | east | west | "
+                                            "pedestrian | steep | top."},
+                    "objectids": {"type": "array", "items": {"type": "string"},
+                                  "description": "Optional GML objectids to frame; "
+                                                 "defaults to the current target."},
+                    "heading": {"type": "number",
+                                "description": "Absolute compass heading in degrees "
+                                               "(0=N, 90=E, clockwise)."},
+                    "pitch": {"type": "number",
+                              "description": "Absolute pitch in degrees "
+                                             "(negative = looking down, 0 = level)."},
+                    "turn_deg": {"type": "number",
+                                 "description": "RELATIVE: rotate the current view "
+                                                "by this many degrees (positive = "
+                                                "to the right)."},
+                    "pitch_deg": {"type": "number",
+                                  "description": "RELATIVE: change the current "
+                                                 "pitch by this many degrees "
+                                                 "(positive = look up)."},
+                },
+            },
+        }}, "run": _camera_tool(viz_commands.CMD_VIEW, prepare=_view_prepare)}
+
+        extra_tools["camera_look"] = {"spec": {"type": "function", "function": {
+            "name": "camera_look",
+            "description": (
+                "Place the 3D viewer camera at an explicit 3D position (WGS84 "
+                "geodetic: lat/long in degrees, height_m above sea level) and "
+                "point it at another such point. The view direction is computed "
+                "automatically; the roll is always 0. Use it for 'stand on X and "
+                "look toward Y' style requests. Obtain the coordinates with "
+                "run_query, e.g. the highest point of a building's roof: "
+                "SELECT ST_X(ST_Transform(e,4979)) AS long, "
+                "ST_Y(ST_Transform(e,4979)) AS lat, ST_ZMax(ST_Transform(e,4979)) "
+                "AS height_m FROM (SELECT envelope AS e FROM feature WHERE "
+                "objectid = '<id>') s — SRID 4979 gives geodetic WGS84 with "
+                "heights in metres. Returns a short confirmation line."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "position": {
+                        "type": "object",
+                        "properties": {
+                            "lat": {"type": "number"},
+                            "long": {"type": "number"},
+                            "height_m": {"type": "number",
+                                         "description": "Metres above sea level."},
+                        },
+                        "required": ["lat", "long"],
+                        "description": "Where to place the camera."},
+                    "look_at": {
+                        "type": "object",
+                        "properties": {
+                            "lat": {"type": "number"},
+                            "long": {"type": "number"},
+                            "height_m": {"type": "number",
+                                         "description": "Metres above sea level."},
+                        },
+                        "required": ["lat", "long"],
+                        "description": "The point the camera should look at."},
+                },
+                "required": ["position", "look_at"],
+            },
+        }}, "run": _camera_tool(viz_commands.CMD_LOOK)}
 
     # ── Main agentic loop (single dispatcher call) ─────────────────────────────
     try:
@@ -1387,6 +1544,10 @@ def _chat_turn(
             elif event == "tool_result":
                 trace_md = _render_tool_result(data)
                 if not data.get("error") and data.get("tool", "run_query") == "run_query":
+                    # MCP-path run_query: a fresh result list is now what the
+                    # user's answer is about, so it re-arms the end-of-turn fly
+                    # even if a camera command ran earlier this turn.
+                    _camera_touched[0] = False
                     new_cache = _build_tool_cache(
                         sql=_pending_sql,
                         all_rows=data.get("all_rows") or data.get("preview_rows") or [],
@@ -1482,6 +1643,14 @@ def _chat_turn(
         scratch_payload = build_scratchpad_payload(ctx.user_id, scratch_focus)
         if scratch_payload is not None:
             highlight_payload = {**highlight_payload, "scratchpad": scratch_payload}
+        # The turn's last meaningful action was a camera command: the camera
+        # is exactly where the user asked it to be. Re-highlighting + flying
+        # to the answer's objects would undo that pose, so hand over a payload
+        # without buildings/centroid (the browser skips the fly and the
+        # highlight update, keeps the scratchpad sync).
+        if _camera_touched[0]:
+            highlight_payload = {**highlight_payload, "buildings": [], "centroid": None}
+            print("[viz] end-of-turn fly suppressed: last action was a camera command", flush=True)
     else:
         highlight_payload = _NO_HL
 
@@ -3528,6 +3697,16 @@ async (_win, _event_data) => {
     try {
       if (cmd.type === "fly") target.postMessage(
         { type: "fly", cmd_id: cmd.cmd_id, centroid: cmd.payload.centroid },
+        window.location.origin);
+      else if (cmd.type === "zoom") target.postMessage(
+        { type: "zoom", cmd_id: cmd.cmd_id, zoom_m: cmd.payload.zoom_m },
+        window.location.origin);
+      else if (cmd.type === "view") target.postMessage(
+        { type: "view", cmd_id: cmd.cmd_id, params: cmd.payload },
+        window.location.origin);
+      else if (cmd.type === "look") target.postMessage(
+        { type: "look", cmd_id: cmd.cmd_id, position: cmd.payload.position,
+          look_at: cmd.payload.look_at },
         window.location.origin);
       else if (cmd.type === "screenshot") target.postMessage(
         { type: "screenshot", cmd_id: cmd.cmd_id }, window.location.origin);

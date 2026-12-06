@@ -17,6 +17,21 @@ published GitHub release notes and the commit history.
   "Screenshot N saved: <url>" line. A per-user command queue (`viz_commands.py`) bridges the web-UI
   process to the Cesium viewer iframe. Configurable via `CITYDB_SCREENSHOT_DIR` and
   `VIZ_COMMAND_TIMEOUT_S`. See `production/docs/viewer-screenshots.md`.
+- **Fine-grained 3D camera control: `camera_zoom` / `camera_view` / `camera_look` tools.** When
+  the 3D viewer is enabled, the agent can now steer the camera beyond the automatic `fly_to`
+  bounding-sphere fit:
+  - `camera_zoom(zoom_m)` — move closer (`> 0`) or farther (`< 0`) along the current line of
+    sight; works with *or* without a prior `fly_to` (it hangs off the current/last view target).
+  - `camera_view(view | heading/pitch | turn_deg/pitch_deg, objectids?)` — re-frame the target
+    with a preset (`north`/`south`/`east`/`west`, `pedestrian` eye-level, `steep`, `top`),
+    explicit compass `heading`/`pitch`, or a **relative** `turn_deg` (rotate right/left) /
+    `pitch_deg` (look up/down) applied to the current angle.
+  - `camera_look(position, look_at)` — place the camera at an explicit 3D point and point it at
+    another (e.g. "stand on the tallest roof and look at the second tallest"); the model finds
+    the coordinates via `run_query` (SRID 4979 geodetic WGS84).
+  All tools keep **roll = 0** (no tilted view), are sequential (each waits until the camera has
+  settled — position *and* view angles stable), and update the viewer immediately. See
+  `production/docs/viewer-screenshots.md`.
 - **Live scratchpad sync to the 3D viewer.** Scratchpad item changes (add / update / remove) are
   now pushed to the viewer as soon as the responsible tool finishes — not only after the final
   answer. Markers placed mid-turn are visible immediately (and a following remove undoes them on
@@ -38,6 +53,14 @@ published GitHub release notes and the commit history.
   message width (capped at 760 px) instead of Gradio's default ~387 px square
   cap, and keep their aspect ratio. In a narrow chat column they simply scale
   down, so the change is only visible when there is horizontal room.
+- **No end-of-turn re-fly after a camera command.** When a turn's last action
+  is a camera tool (`fly_to` / `camera_zoom` / `camera_view` / `camera_look`),
+  the usual end-of-turn highlight no longer re-flies the camera to the answer's
+  objects — that would undo the deliberate camera pose. A per-turn flag is set by
+  any camera tool and reset by a new `run_query` result (a fresh list is again
+  what to focus on); if still set when the answer is delivered, the highlight
+  payload is sent without buildings/centroid, so the viewer keeps the last camera
+  pose while the scratchpad table stays in sync. Pure query turns are unaffected.
 
 ### Fixed
 - **`fly_to` "camera did not settle in time" errors.** Settle detection in the
@@ -45,6 +68,15 @@ published GitHub release notes and the commit history.
   and waits for it to hold still) instead of relying on Cesium's `moveEnd`
   event, which is swallowed when another camera animation (e.g. the scratchpad
   auto-focus after saving a group) interrupts the flight.
+- **`camera_zoom` drifting the view direction without a prior `fly_to`.**
+  When no view target was remembered (e.g. the user scrolled manually), the
+  fallback target was synthesized by projecting the look direction only the
+  camera's altitude onto the ground — a distance that undercounts the true
+  line of sight at steep angles (at pitch −α it is altitude/sin α, not
+  altitude). The bridge now walks the look direction in 5 m steps until it
+  descends to the tileset base height, so the derived distance matches the
+  actual view direction and a following `camera_zoom` moves along the exact
+  same line.
 - **`capture_viewer_screenshot` / `fly_to` shown as errors in the Agent
   activity log.** Both tools now return structured JSON results like all other
   tools, so successful calls no longer get parsed as errors by the log.
