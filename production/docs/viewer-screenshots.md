@@ -67,11 +67,15 @@ The camera tools compute heading/pitch from the target and requested view in the
 **settle check** waits until the camera has genuinely stopped — position **and** view angles
 stable for a few frames — so a pure rotation (e.g. `turn_deg`) is not mistaken for "done" and a
 following command never cancels a still-spinning view. A remembered "last view target"
-(lat/long/height, plus ground level for the pedestrian preset) lets relative commands hang off
-the most recent camera move, even a manual one. Without a remembered target (e.g. the user
-scrolled manually first), the target is synthesized by walking the camera's line of sight
-forward until it descends to the tileset base height — the walk length is the true
-line-of-sight distance, so `camera_zoom` keeps the exact view direction even at steep angles.
+(lat/long/height, plus ground level for the pedestrian preset) lets `camera_view` re-frame the
+object under review, even after a manual move. `camera_zoom`, however, always derives its
+target from the **live** camera look point: it walks the camera's line of sight forward until it
+descends to the tileset base height — the walk length is the true line-of-sight distance, so a
+zoom scales exactly the view the user is currently looking at and never re-aims it toward a
+stale remembered target. That matters after the **scratchpad auto-focus** (saving a marker /
+hull / coloured building) or a manual pan, neither of which records a remembered target; using
+the remembered target there would make "zoom 15 m out" re-orient the camera toward whatever an
+earlier explicit command framed, looking like an unwanted rotation.
 
 **No end-of-turn re-fly.** Every turn also delivers a highlight payload that (when it carries
 objects) re-frames and flies the camera to them. If the turn's **last** action was a camera

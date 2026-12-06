@@ -1,8 +1,9 @@
 """Per-user command queue that lets blocking agent tools drive the 3D viewer.
 
-A viewer tool (``fly_to`` / ``capture_viewer_screenshot``) runs *in the web-UI
-process* (as a ReAct extra tool, exactly like the scratchpad tools) and cannot
-talk to the browser directly. This module is the meeting point: the tool
+A viewer tool (``fly_to``, ``camera_zoom`` / ``camera_view`` / ``camera_look``,
+``capture_viewer_screenshot``) runs *in the web-UI process* (as a ReAct extra
+tool, exactly like the scratchpad tools) and cannot talk to the browser
+directly. This module is the meeting point: the tool
 ``enqueue``s a command and blocks on a ``threading.Event``; the browser tab
 (the embedding page's polling loop, see ``app.py``) fetches the next pending
 command for its user id, executes it in the Cesium iframe via ``postMessage``,
@@ -28,6 +29,9 @@ from typing import Any
 
 # Command types a tab may be asked to execute.
 CMD_FLY = "fly"
+CMD_ZOOM = "zoom"
+CMD_VIEW = "view"
+CMD_LOOK = "look"
 CMD_SCREENSHOT = "screenshot"
 
 _STATES_PENDING = "pending"

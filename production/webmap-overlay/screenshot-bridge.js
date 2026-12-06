@@ -66,12 +66,12 @@
         return 0;
     }
 
-    // Resolve the effective view target: an explicit target (e.g. from
-    // objectids) → the remembered target → synthesized from the CURRENT camera
-    // (position + look direction), so relative commands also work before any
-    // fly ever happened.
-    function resolveTarget() {
-        if (lastTarget) return lastTarget;
+    // Synthesize a view target from the CURRENT camera pose: walk the look
+    // direction until it reaches the tileset base height, and use that ground
+    // point as the target. This is the target a "zoom" relative to the view
+    // the user is actually looking at should use (as opposed to a possibly
+    // stale remembered target from an earlier explicit command).
+    function currentLookPoint() {
         var cam = cesiumViewer.camera;
         var pos = cam.position;
         // Look direction from heading + pitch (this Cesium build has no
@@ -112,6 +112,16 @@
             height_m: c.height,
             derived: true
         };
+    }
+
+    // Resolve the effective view target: the remembered target (set by an
+    // explicit fly_to/view/look) → synthesized from the CURRENT camera (position
+    // + look direction), so relative commands also work before any fly ever
+    // happened or when the last move was something that did not record a
+    // target (e.g. the scratchpad auto-focus).
+    function resolveTarget() {
+        if (lastTarget) return lastTarget;
+        return currentLookPoint();
     }
 
     // ── heading / pitch math (roll is always 0) ─────────────────────────────
@@ -273,8 +283,11 @@
 
     // ── zoom ────────────────────────────────────────────────────────────────
     // Move the camera closer (zoom_m > 0) or farther (zoom_m < 0) along its
-    // current line of sight. Keeps heading and pitch; works without a prior
-    // fly because the target falls back to the current camera's look point.
+    // current line of sight. Always derived from the ACTUAL current look point
+    // (not the remembered target), so a zoom never re-orients the camera toward
+    // a stale target from an earlier command — it only scales the view the
+    // user is currently looking at. This matters when the last camera move was
+    // the scratchpad auto-focus (which does not record a target).
     function doZoom(cmdId, zoomM) {
         if (!isReady()) {
             reply(cmdId, false, { message: "3D viewer not active — import data first" });
@@ -285,7 +298,7 @@
             reply(cmdId, false, { message: "zoom_m must be a non-zero number of metres" });
             return;
         }
-        var target = resolveTarget();
+        var target = currentLookPoint();
         var cam = cesiumViewer.camera;
         var targetPos = Cesium.Cartesian3.fromDegrees(target.long, target.lat, target.height_m);
         var curRange = Cesium.Cartesian3.distance(cam.position, targetPos);

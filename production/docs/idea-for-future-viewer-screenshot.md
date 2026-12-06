@@ -1,10 +1,11 @@
 # Idea: 3D Viewer Screenshots as MCP Tools — Capturing the Cesium View into the Chat and PDF Export
 
-> **Status (v1): implemented.** `fly_to` and `capture_viewer_screenshot` ship as two **extra
-> web-UI (ReAct) tools** — *not* MCP tools on `server.py`, because the web-UI and the MCP server
-> are separate processes (the server is a per-call stdio subprocess, so an in-memory queue in
-> `server.py` is unreachable from the browser). The command queue therefore lives in the web-UI
-> process. See the implemented documentation in **[`viewer-screenshots.md`](viewer-screenshots.md)**.
+> **Status (v1): implemented.** `fly_to`, `capture_viewer_screenshot`, and the fine-grained
+> camera tools `camera_zoom` / `camera_view` / `camera_look` ship as **extra web-UI (ReAct)
+> tools** — *not* MCP tools on `server.py`, because the web-UI and the MCP server are separate
+> processes (the server is a per-call stdio subprocess, so an in-memory queue in `server.py` is
+> unreachable from the browser). The command queue therefore lives in the web-UI process. See the
+> implemented documentation in **[`viewer-screenshots.md`](viewer-screenshots.md)**.
 > The items under "follow-up ideas" (§10) below remain future work.
 
 ## Status: implemented (v1)
@@ -239,6 +240,13 @@ own `createScreenshot`, working without `preserveDrawingBuffer`), the viewer→p
 (print-on-DOM).
 
 ## 10. Possible follow-ups (not part of v1)
+
+> **Implemented since this draft:** the fine-grained camera controls below (relative **zoom**,
+> **perspective presets** — north/south/east/west, pedestrian eye-level, steep/top — and
+> **explicit 3D position + look-at**) are now shipped as the `camera_zoom`, `camera_view`, and
+> `camera_look` tools (see [`viewer-screenshots.md`](viewer-screenshots.md)). Roll is always 0,
+> and relative commands work without a prior `fly_to` (they hang off the current/last view
+> target). Remaining follow-ups:
 
 - **Predicate/large-set flies** — "fly to all red buildings" is a camera question, not a
   screenshot question, and already covered by the normal highlight fly-to.

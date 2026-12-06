@@ -866,6 +866,37 @@ def build_highlight_payload(objectids) -> dict:
     }
 
 
+def _add_base_m(centroid, objectids):
+    """Attach ``base_m`` (lowest z of the group, DB SRS metres) to ``centroid``.
+
+    The "pedestrian" camera preset needs the ground level for eye height. The
+    highlight centroid only carries the mid-height, so derive the minimum here.
+    No-op on failure (the bridge then falls back to the mid height).
+    """
+    if not centroid:
+        return centroid
+    try:
+        from citydb_mcp.tools.highlight import get_focus_positions
+        positions = get_focus_positions(_get_resolver_db(), objectids)
+        zmins = [p["zmin"] for p in positions.values() if p.get("zmin") is not None]
+        if zmins:
+            centroid["base_m"] = min(zmins)
+    except Exception:
+        pass
+    return centroid
+
+
+def build_camera_target(objectids) -> dict | None:
+    """The ``fly_to``-style centroid for a set of objectids, with ``base_m``.
+
+    Reuses highlight resolution (envelope → contained → raw geometry) and adds
+    ``base_m`` — the lowest z of the group — for the "pedestrian" camera preset.
+    None if the ids resolve to no camera target.
+    """
+    payload = build_highlight_payload(objectids)
+    return _add_base_m(payload.get("centroid"), objectids)
+
+
 # ── Viz: flood scene ───────────────────────────────────────────────────────────
 #
 # A run_query result with a `flood_level_m` column (optionally `protection_m`)

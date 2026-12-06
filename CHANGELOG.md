@@ -74,6 +74,26 @@ published GitHub release notes and the commit history.
   i.e. facing directly away from the requested target. It now calls
   `headingPitchFrom(fromLLA, target)`, so "stand on X and look at Y" points the
   camera at Y as intended.
+- **`camera_zoom` re-orienting the view toward a stale target.** `doZoom` used
+  `resolveTarget()`, which returns the *remembered* view target (`lastTarget`)
+  when one exists. When the most recent camera move was the **scratchpad
+  auto-focus** (saving a marker / hull / coloured building) or a **manual**
+  pan, `lastTarget` still pointed at whatever an earlier explicit
+  `fly_to` / `camera_view` / `camera_look` had framed — so a subsequent
+  "zoom 15 m out" re-aimed the camera toward that stale building, looking
+  like an unwanted rotation instead of a pure zoom. `doZoom` now always
+  derives its target from the **live** camera look point
+  (`currentLookPoint()`, the LOS walk), so a zoom scales exactly the view the
+  user is currently looking at, never re-orienting it. The remembered target
+  is still used by `camera_view` (which re-frames the object under review).
+- **Camera pose overridden by scratchpad auto-focus after a camera command.**
+  Even after the end-of-turn re-fly suppression, a turn that *saved* scratchpad
+  items (markers / a coloured building) still ended zoomed to them instead of
+  holding the `camera_look` pose, because the scratchpad bridge auto-flies to
+  every entry in `scratchpad.focus` on *each* sync — both the live mid-turn push
+  and the end-of-turn highlight. When the turn's last action was a camera
+  command, both syncs now send an empty `focus` (the items are still drawn;
+  only the auto-fly is skipped), so the deliberate camera pose is preserved.
 - **`camera_zoom` drifting the view direction without a prior `fly_to`.**
   When no view target was remembered (e.g. the user scrolled manually), the
   fallback target was synthesized by projecting the look direction only the

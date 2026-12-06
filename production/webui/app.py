@@ -1566,6 +1566,13 @@ def _chat_turn(
                 # harmless no-op while the answer is still being built).
                 if ENABLE_VIZ and scratch_last[0]:
                     _sp = build_scratchpad_payload(ctx.user_id, scratch_focus)
+                    if _sp is not None and _camera_touched[0]:
+                        # A camera command already positioned the camera this
+                        # turn; an auto-fly to the scratchpad focus would undo
+                        # it, so suppress focus on this mid-turn push too
+                        # (items still draw, only the fly is skipped).
+                        _sp = dict(_sp)
+                        _sp["focus"] = []
                     _live_hl = {"buildings": [], "centroid": None}
                     if _sp is not None:
                         _live_hl["scratchpad"] = _sp
@@ -1647,9 +1654,18 @@ def _chat_turn(
         # is exactly where the user asked it to be. Re-highlighting + flying
         # to the answer's objects would undo that pose, so hand over a payload
         # without buildings/centroid (the browser skips the fly and the
-        # highlight update, keeps the scratchpad sync).
+        # highlight update, keeps the scratchpad sync). The scratchpad block
+        # must also drop its focus list: the viewer auto-flies to every focus
+        # item on sync, which would move the camera away from the deliberate
+        # pose the camera command just set. Items still render — only the
+        # auto-fly is suppressed.
         if _camera_touched[0]:
             highlight_payload = {**highlight_payload, "buildings": [], "centroid": None}
+            if highlight_payload.get("scratchpad"):
+                highlight_payload = {
+                    **highlight_payload,
+                    "scratchpad": {**highlight_payload["scratchpad"], "focus": []},
+                }
             print("[viz] end-of-turn fly suppressed: last action was a camera command", flush=True)
     else:
         highlight_payload = _NO_HL
