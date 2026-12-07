@@ -47,6 +47,7 @@ The project has two layers with their own feature sets: the **MCP server** (the 
 - **Read-only query execution** — `run_query` enforces SELECT-only; writes are blocked at the application layer *and* the database layer, where every pooled connection runs in a read-only transaction (`default_transaction_read_only = on`) so even a crafted CTE hiding a write is rejected by PostgreSQL
 - **Prompt assembly** — `assemble_prompt` orchestrates all tools into a complete system prompt in one call
 - **Per-user context into tool calls** — every tool call can carry a server-side `_ctx` (user / session / turn) that is stripped before dispatch, so per-user tools such as the scratchpad know *which* user is calling without ever trusting the model
+- **Spatial scratchpad (optional)** — four per-user tools (`save_to_scratchpad`, `update_scratchpad_item`, `scratchpad_action`, `list_scratchpad`) that park intermediate results — *featuresets* (named sets of CityGML city objects) and *geometries* (2D/3D pins, 2D/3D (multi) points, 2D/3D (multi) lines, 2D/3D (multi) polygons, 3D solids) — in a per-user `scratchpad` table, readable back with ordinary SQL through a read-only per-user `my_scratchpad` view. Works in any MCP client (stdio/SSE/CLI). Enabled by `CITYDB_SCRATCHPAD=true`; see [Spatial scratchpad](#spatial-scratchpad-optional) and [`scratchpad.md`](production/docs/scratchpad.md)
 
 ### Chatbot Features
 
@@ -54,7 +55,7 @@ The project has two layers with their own feature sets: the **MCP server** (the 
 - **CityGML 1.0-3.0/CityJSON/IFC import** — one-click import via the Gradio UI (fullstack Docker mode only); `.ifc` files are converted to CityGML 3.0 first
 - **Multi-user, per-tab sessions** — each browser tab is an independent session with its own Stop button and its own user identity (a uuid in the browser's `localStorage`, no login), so several users — and several tabs of the same user — can chat in parallel without interfering ([session layer](production/docs/session-layer.md))
 - **Integrated 3D viewer (optional)** — embeds the 3DCityDB Web Map Client into the chat UI (fullstack Docker mode, see [Option 3b](#option-3b-add-the-3d-viewer-optional)); the model is streamed as 3D Tiles generated on demand by a separate `citydb-3dtiler` container. Features from an answer are highlighted in 3D and the camera flies to them, and selected viewer objects are passed to the chatbot so questions can refer to them ("these buildings", "the selected ones")
-- **Spatial scratchpad (optional)** — a per-user "staging area" the chatbot fills with saved, reusable results: *featuresets* (named sets of buildings, e.g. "the buildings built between 1945 and 1980") and *geometries* (pins, lines, draped 2D areas, extruded 3D solids, convex hulls) with per-item name, color and opacity. Items appear as a labelled list in the 3D viewer, can be shown, hidden, re-styled, re-flown-to and deleted — and re-queried later with ordinary SQL against a per-user `my_scratchpad` view. Enabled by `CITYDB_SCRATCHPAD=true`; see [Spatial scratchpad](#spatial-scratchpad-optional) and [`scratchpad.md`](production/docs/scratchpad.md)
+- **Spatial scratchpad (optional)** — the [spatial scratchpad](#spatial-scratchpad-optional) (an MCP-server feature, usable in any client) is where the chatbot adds visual value: whenever the 3D viewer is enabled, saved items appear as a labelled list, can be shown, hidden, re-styled, re-flown-to and deleted, and are drawn in the scene, synced live while the agent works — featuresets colour and highlight the city objects they contain, and geometries render in their stored color and opacity, 3D items at their respective heights and 2D features draped automatically over the terrain and 3D objects. Enabled by `CITYDB_SCRATCHPAD=true`; see [Spatial scratchpad](#spatial-scratchpad-optional) and [`scratchpad.md`](production/docs/scratchpad.md)
 - **Viewer camera control + screenshots (optional)** — let the agent drive the 3D camera (`fly_to`, `camera_zoom`, `camera_view`, `camera_look`) and capture the current view (`capture_viewer_screenshot`); screenshots appear in the answer as "Screenshot 1", "Screenshot 2", … and are included in the PDF export. Available whenever the viewer is enabled (`ENABLE_VIZ=true`); see [`viewer-screenshots.md`](production/docs/viewer-screenshots.md)
 - **Flood scene (optional)** — a quick "bathtub" flood visualization: a query result with a `flood_level_m` column draws a water surface at that height and colours every building red (flooded), green (held back by a `protection_m` barrier) or grey (dry), with an on-screen water-level slider and gauge. Enabled by `FLOOD_SCENE=true`; see [`flood-scene.md`](production/docs/flood-scene.md)
 
@@ -555,8 +556,8 @@ The **spatial scratchpad** gives the chatbot a place to park intermediate and fi
 survive beyond a single answer and can be inspected in 3D and queried again. Each saved item is
 either:
 
-- a **featureset** — a named set of `objectid`s, e.g. *"the buildings in Bräugasse"* or *"the
-  buildings taller than 30 m"*, shown as coloured buildings in the tiles; or
+- a **featureset** — a named set of `objectid`s (any CityGML city objects), e.g. *"the buildings
+  in Bräugasse"* or *"the buildings taller than 30 m"*, shown coloured in the tiles; or
 - a **geometry** — a pin, point, line, draped 2D polygon or extruded 3D solid, e.g. *"a pin on my
   house"*, *"a 3D convex hull around these two buildings"*, or *"a 25 m solid from this polygon"*.
 
