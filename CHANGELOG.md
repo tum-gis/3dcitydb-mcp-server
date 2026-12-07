@@ -6,7 +6,7 @@ Both components are versioned together. The format is loosely based on
 with 1.2.0; the 1.0.x and 1.1.0 entries below were reconstructed from the
 published GitHub release notes and the commit history.
 
-## [Unreleased]
+## [1.3.0]
 
 ### Added
 - **Viewer screenshots: `fly_to` + `capture_viewer_screenshot` tools.** When the 3D viewer is
