@@ -7,6 +7,7 @@
 //   {type: "view", cmd_id, view, objectids?, heading?, pitch?, turn_deg?, pitch_deg?}
 //   {type: "look", cmd_id, position: {lat, long, height_m}, look_at: {lat, long, height_m}}
 //   {type: "screenshot", cmd_id}
+//   {type: "clear_highlight", cmd_id}       // clears the agent highlight (not selection)
 //
 // Viewer -> parent replies (posted to the parent, acked by the page over
 // /viz/ack):
@@ -481,6 +482,22 @@
         }
     }
 
+    // ── clear_highlight ─────────────────────────────────────────────────────
+    // Delegates to the highlight bridge's applyClear (exposed as
+    // window._citydbBridge.clearHighlight) — it clears the agent's orange
+    // highlight only and never touches the cyan selection. No tileset is
+    // required, so it works (and simply no-ops) even before tiles load.
+    function doClearHighlight(cmdId) {
+        try {
+            if (window._citydbBridge && window._citydbBridge.clearHighlight) {
+                window._citydbBridge.clearHighlight();
+            }
+            reply(cmdId, true);
+        } catch (err) {
+            reply(cmdId, false, { message: "clear_highlight failed: " + err });
+        }
+    }
+
     window.addEventListener("message", function (event) {
         if (event.origin !== ORIGIN || event.source !== window.parent) return;
         var data = event.data;
@@ -493,6 +510,7 @@
             else if (data.type === "view") doView(data.cmd_id, data.params);
             else if (data.type === "look") doLook(data.cmd_id, data.position, data.look_at);
             else if (data.type === "screenshot") doScreenshot(data.cmd_id);
+            else if (data.type === "clear_highlight") doClearHighlight(data.cmd_id);
         };
         try { dispatch(); }
         catch (err) {

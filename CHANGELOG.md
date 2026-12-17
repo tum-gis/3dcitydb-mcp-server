@@ -6,6 +6,36 @@ Both components are versioned together. The format is loosely based on
 with 1.2.0; the 1.0.x and 1.1.0 entries below were reconstructed from the
 published GitHub release notes and the commit history.
 
+## [Unreleased]
+
+### Added
+- **`clear_highlight` viewer tool.** When the 3D viewer is enabled
+  (`ENABLE_VIZ=true`), the user can now ask the chatbot to clear the current
+  highlight (e.g. "clear the highlight" / "Hervorhebung löschen"). The agent
+  calls the new `clear_highlight()` tool, which clears only the orange *agent*
+  highlight — a user's cyan *selection* in the viewer is left untouched, and
+  the viewer's own "Clear selection" button keeps working independently. No
+  parameters. (The same mechanism will later back explicit voice commands.)
+
+### Fixed
+- **Previous highlight wrongly reset by a screenshot- / camera- /
+  text-only turn.** The viewer previously inferred "clear the highlight" from
+  an *empty* building list in the payload, so any turn that resolved no new
+  objects — a screenshot-only answer, a camera-only command, a plain-text
+  answer with no resolvable objectids, or saving a scratchpad item — wiped the
+  highlight from the previous turn. The highlight payload now carries an
+  explicit tri-state `mode`:
+  - **`set`** — real objects were resolved this turn: highlight + fly as before.
+  - **`keep`** — the current highlight is left untouched (a camera command was
+    last, a scratchpad save, a screenshot, or a text-only answer); the payload
+    still syncs the scratchpad and any flood scene.
+  - **`clear`** — the user explicitly asked to clear it (the new
+    `clear_highlight` tool, or "New conversation").
+  The same fix is applied to the **live mid-turn scratchpad sync**: saving a
+  scratchpad entity no longer clears the current highlight (it used to read the
+  empty building list as "clear"). Flood and scratchpad forwarding are unchanged
+  across all three modes.
+
 ## [1.3.0]
 
 ### Added

@@ -345,6 +345,9 @@
         applyCombinedStyle: applyCombinedStyle,
         getHighlightIds: function () { return last ? collectIds(last) : []; },
         getSelectionIds: function () { return selectionIds.slice(); },
+        // Clears the agent highlight only (never the cyan selection) — used by
+        // the clear_highlight viewer command (screenshot-bridge.js).
+        clearHighlight: applyClear,
     };
 
     // Embedded in the chat page, the client's "Introduction" splash window would

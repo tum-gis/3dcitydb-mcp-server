@@ -33,6 +33,7 @@ CMD_ZOOM = "zoom"
 CMD_VIEW = "view"
 CMD_LOOK = "look"
 CMD_SCREENSHOT = "screenshot"
+CMD_CLEAR = "clear_highlight"
 
 _STATES_PENDING = "pending"
 _STATES_DELIVERED = "delivered"

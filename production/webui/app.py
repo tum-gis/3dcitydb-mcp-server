@@ -830,7 +830,18 @@ _USER_ID_JS = """
   let id = null;
   try { id = localStorage.getItem("citydb_user_id"); } catch (e) {}
   if (!id) {
-    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : null;
+    if (window.crypto && typeof crypto.randomUUID === "function") {
+      id = crypto.randomUUID();
+    } else if (window.crypto && typeof crypto.getRandomValues === "function") {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = Array.prototype.map.call(
+        bytes, (b) => ("0" + b.toString(16)).slice(-2)
+      ).join("");
+      id = hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" +
+        hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+    }
     try { if (id) localStorage.setItem("citydb_user_id", id); } catch (e) {}
   }
   return id || "";
@@ -1198,12 +1209,18 @@ def _chat_turn(
     # pose); if a query result came afterwards, the camera legitimately
     # follows those results.
     _camera_touched = [False]
+    # Set by the clear_highlight tool when the user asks the chatbot to clear
+    # the viewer highlight. End of turn then hands over mode "clear". A later
+    # query that resolves real objects re-arms "set" (reset below), so a fresh
+    # highlight is not swallowed by a stale clear request.
+    _highlight_cleared = [False]
 
     def _run_query_tool(sql: str) -> str:
         raw = run_tool_sync("run_query", {"sql": sql}, ctx=ctx.to_tool_ctx())
         scratch_last[0] = False
         last_query_raw[0] = raw
         _camera_touched[0] = False  # a new result list is what to focus on
+        _highlight_cleared[0] = False  # new result: a fresh highlight is wanted
         return raw
 
     # The scratchpad tools: MCP tool calls with this user's context, offered
@@ -1466,6 +1483,34 @@ def _chat_turn(
             },
         }}, "run": _camera_tool(viz_commands.CMD_LOOK)}
 
+        # ── clear_highlight ───────────────────────────────────────────────────
+        # Lets the user ask the chatbot to remove the current highlight (the
+        # orange agent highlight only — a cyan viewer selection survives, and the
+        # viewer's own "Clear selection" button stays independent). Runs in THIS
+        # process: enqueue the command, block on the ack, then flag the end-of
+        # turn to hand over mode "clear" (so the highlight stays cleared even
+        # after the model finishes with plain text). No parameters.
+        def _clear_highlight_tool(args: dict) -> str:
+            result = viz_commands.QUEUE.run(ctx.user_id, viz_commands.CMD_CLEAR,
+                                            {}, _VIZ_CMD_TIMEOUT)
+            if not result.get("ok"):
+                return json.dumps({"error": result.get(
+                    'message', 'the 3D viewer did not respond')})
+            _highlight_cleared[0] = True
+            return json.dumps({"message": "the 3D viewer highlight has been cleared"})
+
+        extra_tools["clear_highlight"] = {"spec": {"type": "function", "function": {
+            "name": "clear_highlight",
+            "description": (
+                "Remove the current highlight from the 3D viewer (the orange "
+                "agent highlight only — it does not affect a user's cyan selection "
+                "in the viewer). Use it when the user asks to clear / remove / "
+                "turn off the highlight, e.g. 'clear the highlight' or 'Hervorhebung "
+                "löschen'. No parameters. Returns a short confirmation line."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        }}, "run": _clear_highlight_tool}
+
     # ── Main agentic loop (single dispatcher call) ─────────────────────────────
     try:
         for event, data in stream_chat_turn(
@@ -1548,6 +1593,7 @@ def _chat_turn(
                     # user's answer is about, so it re-arms the end-of-turn fly
                     # even if a camera command ran earlier this turn.
                     _camera_touched[0] = False
+                    _highlight_cleared[0] = False  # a new result supersedes a clear
                     new_cache = _build_tool_cache(
                         sql=_pending_sql,
                         all_rows=data.get("all_rows") or data.get("preview_rows") or [],
@@ -1561,9 +1607,9 @@ def _chat_turn(
                 # payload["scratchpad"] to the viewer, so the marker a tool adds
                 # mid-turn is drawn immediately (and a following remove tool
                 # undoes it) instead of waiting for the final answer. The
-                # buildings list is empty: this push is about the scratchpad
-                # layer only (an end-of-turn "clear" of the highlight is a
-                # harmless no-op while the answer is still being built).
+                # buildings list is empty and mode is "keep": this push is about
+                # the scratchpad layer only and must leave the current highlight
+                # untouched (see the tri-state mode block at the end of the turn).
                 if ENABLE_VIZ and scratch_last[0]:
                     _sp = build_scratchpad_payload(ctx.user_id, scratch_focus)
                     if _sp is not None and _camera_touched[0]:
@@ -1573,7 +1619,11 @@ def _chat_turn(
                         # (items still draw, only the fly is skipped).
                         _sp = dict(_sp)
                         _sp["focus"] = []
-                    _live_hl = {"buildings": [], "centroid": None}
+                    # mode:"keep" — this push is about the scratchpad layer only;
+                    # it must not clear the current highlight (the old binary
+                    # model read the empty buildings list as "clear", so adding a
+                    # scratchpad entity mid-turn wiped the prior highlight).
+                    _live_hl = {"buildings": [], "centroid": None, "mode": "keep"}
                     if _sp is not None:
                         _live_hl["scratchpad"] = _sp
                 else:
@@ -1667,6 +1717,28 @@ def _chat_turn(
                     "scratchpad": {**highlight_payload["scratchpad"], "focus": []},
                 }
             print("[viz] end-of-turn fly suppressed: last action was a camera command", flush=True)
+        # ── Tri-state highlight mode ─────────────────────────────────────────
+        # The viewer branches on an explicit "mode" instead of inferring it from
+        # "is the buildings list empty":
+        #   "set"   – real objects were resolved this turn: highlight + fly.
+        #   "keep"  – the highlight is unchanged (a camera command was last, a
+        #             scratchpad save, a screenshot, or a plain-text answer with
+        #             no resolvable ids). The previous highlight must survive;
+        #             the payload still carries the scratchpad/flood sync.
+        #   "clear" – the user explicitly asked the chatbot to clear it.
+        # The old binary model posted "clear" for ANY empty buildings list, so a
+        # screenshot-only or text-only turn wiped the prior highlight. The
+        # zeroing blocks above already empty `buildings` for the keep/clear
+        # cases, so the mode is simply derived from the final state.
+        if _highlight_cleared[0]:
+            hl_mode = "clear"
+        elif highlight_payload["buildings"]:
+            hl_mode = "set"
+        else:
+            hl_mode = "keep"
+        highlight_payload["mode"] = hl_mode
+        if hl_mode != "set" and not _camera_touched[0]:
+            print(f"[viz] end-of-turn mode={hl_mode}", flush=True)
     else:
         highlight_payload = _NO_HL
 
@@ -3669,15 +3741,23 @@ async (_win, _event_data) => {
   window._sendHighlight = function (payload) {
     var target = vizWindow();
     if (!target) return;
-    var buildings = (payload && payload.buildings) || [];
-    target.postMessage(
-      { type: buildings.length > 0 ? "highlight" : "clear",
-        buildings: buildings,
-        centroid: (payload && payload.centroid) || null,
-        missing: (payload && payload.missing) || [],
-        not_tileable: (payload && payload.not_tileable) || [] },
-      window.location.origin
-    );
+    // Tri-state mode: "set" highlights + flies, "clear" clears, "keep" (default
+    // for a missing field) leaves the current highlight alone. The old code
+    // posted "clear" for any empty buildings list, so a screenshot-only /
+    // camera-only / text-only turn wiped a previous turn's highlight.
+    var mode = (payload && payload.mode) || "keep";
+    if (mode === "clear") {
+      target.postMessage({ type: "clear" }, window.location.origin);
+    } else if (mode === "set") {
+      target.postMessage(
+        { type: "highlight",
+          buildings: (payload && payload.buildings) || [],
+          centroid: (payload && payload.centroid) || null,
+          missing: (payload && payload.missing) || [],
+          not_tileable: (payload && payload.not_tileable) || [] },
+        window.location.origin
+      );
+    }
     // Flood scene (flood-bridge.js): sent after the highlight so the scene
     // can colour on top of it and own the camera for focus buildings.
     if (payload && payload.flood) {
@@ -3728,6 +3808,8 @@ async (_win, _event_data) => {
         window.location.origin);
       else if (cmd.type === "screenshot") target.postMessage(
         { type: "screenshot", cmd_id: cmd.cmd_id }, window.location.origin);
+      else if (cmd.type === "clear_highlight") target.postMessage(
+        { type: "clear_highlight", cmd_id: cmd.cmd_id }, window.location.origin);
     } finally { _vizCmdInFlight = false; }
   }
   // Exposed on window (like _sendHighlight / _sendScratchpad) so the viewer
@@ -4793,7 +4875,8 @@ def build_ui() -> gr.Blocks:
                 [],
                 "*Idle — waiting for first query.*",
                 "",
-                {"buildings": [], "centroid": None},
+                # mode "clear": a fresh conversation drops the old highlight.
+                {"buildings": [], "centroid": None, "mode": "clear"},
                 reset_bar,
                 [],
                 0,
