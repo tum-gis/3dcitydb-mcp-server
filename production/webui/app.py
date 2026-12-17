@@ -1072,9 +1072,15 @@ def _chat_turn(
 
     _NO_HL = gr.update()
     _NO_CTX = gr.update()
+    # Send-button state for the turn: disabled for its whole duration (the
+    # first yield below), re-enabled only in the terminal yields so the next
+    # query can be sent once the answer is fully delivered (incl. the
+    # optional story distillation), stopped, or failed.
+    _SEND_OFF = gr.update(interactive=False)
+    _SEND_ON = gr.update(interactive=True)
 
     if not user_message.strip():
-        yield history, history, "*Idle.*", "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+        yield history, history, "*Idle.*", "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
         return
 
     answer_started = time.perf_counter()
@@ -1084,10 +1090,10 @@ def _chat_turn(
     # Enable "prev" immediately if earlier turns already exist, instead of
     # leaving the log-nav buttons frozen in their last-completed-turn state
     # for the whole duration of this (possibly slow, local-model) turn.
-    yield history, history, "*Idle.*", "", stop_update, _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(interactive=len(log_history) > 0), gr.update(interactive=False), cache_out, reasoning_history, story_history
+    yield history, history, "*Idle.*", "", stop_update, _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(interactive=len(log_history) > 0), gr.update(interactive=False), cache_out, reasoning_history, story_history, _SEND_OFF
 
     history[-1][1] = "*Connecting to knowledge base…*"
-    yield history, history, "*Idle.*", "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+    yield history, history, "*Idle.*", "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
     sp = _get_system_prompt(compact=effective_compact)
     system_prompt = _system_message_content(sp, full_lists)  # only measured for the log line
     total_chars = len(system_prompt)
@@ -1179,7 +1185,7 @@ def _chat_turn(
             f"Start a **New conversation** if you want a clean slate."
         )
         history = history + [[None, ctx_warning]]
-    yield history, history, trace_md, "", gr.update(), _NO_HL, ctx_bar_html, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+    yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, ctx_bar_html, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
     def _render_tool_call(sql: str, it: int) -> str:
         return log(
@@ -1536,11 +1542,11 @@ def _chat_turn(
                 trace_md = log("⛔ **Stopped by user.**")
                 story_history = story_history + [None]  # keep index alignment
                 display_history = _history_with_duration(history, answer_started)
-                yield display_history, history[:-1], trace_md, "", gr.update(visible=False), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield display_history, history[:-1], trace_md, gr.update(), gr.update(visible=False), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, _SEND_ON
                 return
 
             elif event == "ping":
-                yield history, history, trace_md, "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
             elif event == "status":
                 history[-1][1] = f"*{data}*"
@@ -1550,23 +1556,23 @@ def _chat_turn(
                     trace_md = log(f"⏳ **Processing query using model {model}:** {_q}")
                 elif data not in ("Thinking…", "Formulating…", "Formulating query…", "Reasoning…"):
                     trace_md = log(f"⏳ **{data}**")
-                yield history, history, trace_md, "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
             elif event == "context_update":
                 ctx_bar_html = _make_ctx_bar(data["used"], ctx_limit)
-                yield history, history, trace_md, "", gr.update(), _NO_HL, ctx_bar_html, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, ctx_bar_html, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
             elif event == "thinking":
                 got_content = True
                 # Escape < / > (mermaid <<stereotypes>>, --|> arrows) so the
                 # raw reasoning is displayed as literal text.
                 trace_md = log(f"🧠 **Model reasoning:**\n\n> {_esc_angle(data.strip())}")
-                yield history, history, trace_md, "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
             elif event == "thinking_token":
                 got_content = True
                 trace_md = _stream_thinking(data)
-                yield history, history, trace_md, "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
             elif event == "tool_call":
                 got_content = True
@@ -1584,7 +1590,7 @@ def _chat_turn(
                 history[-1][1] = (
                     (accumulated + " *(running query…)*") if accumulated else "*Running query…*"
                 )
-                yield history, history, trace_md, "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
             elif event == "tool_result":
                 trace_md = _render_tool_result(data)
@@ -1628,7 +1634,7 @@ def _chat_turn(
                         _live_hl["scratchpad"] = _sp
                 else:
                     _live_hl = _NO_HL
-                yield history, history, trace_md, "", gr.update(), _live_hl, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _live_hl, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
             else:  # "final"
                 got_content = True
@@ -1640,7 +1646,7 @@ def _chat_turn(
                     continue
                 _last_answer_yield = _now
                 history[-1][1] = _stream_safe_math(accumulated) + " ▌"
-                yield history, history, trace_md, "", gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+                yield history, history, trace_md, gr.update(), gr.update(), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, gr.update()
 
     except Exception as exc:
         import traceback
@@ -1670,7 +1676,7 @@ def _chat_turn(
         reasoning_history = reasoning_history + [None]
         story_history = story_history + [None]  # keep index alignment
         display_history = _history_with_duration(history, answer_started)
-        yield display_history, history, trace_md, "", gr.update(visible=False), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history
+        yield display_history, history, trace_md, gr.update(), gr.update(visible=False), _NO_HL, _NO_CTX, gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), cache_out, reasoning_history, story_history, _SEND_ON
         return
 
     # ── Compute highlight payload and deliver final answer ─────────────────────
@@ -1802,7 +1808,7 @@ def _chat_turn(
     # Stop button stays visible here: the optional story distillation below
     # is still running and the user should be able to cancel it.
     yield (
-      display_history, history, trace_md, "",
+      display_history, history, trace_md, gr.update(),
         gr.update(),
         highlight_payload, ctx_bar_html,
         updated_log_history,
@@ -1813,6 +1819,7 @@ def _chat_turn(
         cache_out,
         reasoning_history,
         story_history,
+        gr.update(),  # send button stays disabled until the distillation below finishes
     )
     # Optional story distillation — AFTER the answer is on screen and the
     # camera has started flying. One extra blocking generation per
@@ -1848,7 +1855,7 @@ def _chat_turn(
     # state. _NO_HL keeps the browser from re-triggering the highlight
     # fly-to; only the trace panel and the state widgets change.
     yield (
-      history, history, trace_md, "",
+      history, history, trace_md, gr.update(),
         gr.update(visible=False),
         _NO_HL, _NO_CTX,
         gr.update(),
@@ -1859,6 +1866,7 @@ def _chat_turn(
         cache_out,
         reasoning_history,
         story_history,
+        _SEND_ON,
     )
     print(f"[chat] done. final response length={len(accumulated)}", flush=True)
 
@@ -4747,7 +4755,11 @@ def build_ui() -> gr.Blocks:
             reasoning_replay_checkbox, story_checkbox,
             reasoning_state, story_state, selection_state, full_lists_checkbox,
         ]
-        send_outputs = [chatbot, history_state, agent_trace, msg_input, stop_btn, highlight_state, context_bar, log_history_state, log_page_state, log_page_label, log_prev_btn, log_next_btn, tool_cache_state, reasoning_state, story_state]
+        # send_btn is the last output: chat_stream disables it in the turn's
+        # first yield and re-enables it only in the terminal ones (answer
+        # fully delivered incl. story distillation, stop, or error). Yields
+        # with fewer outputs than declared leave it untouched.
+        send_outputs = [chatbot, history_state, agent_trace, msg_input, stop_btn, highlight_state, context_bar, log_history_state, log_page_state, log_page_label, log_prev_btn, log_next_btn, tool_cache_state, reasoning_state, story_state, send_btn]
 
         submit_event = msg_input.submit(fn=chat_stream, inputs=send_inputs, outputs=send_outputs)
         click_event = send_btn.click(fn=chat_stream, inputs=send_inputs, outputs=send_outputs)

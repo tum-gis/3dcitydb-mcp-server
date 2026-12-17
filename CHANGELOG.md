@@ -35,6 +35,20 @@ published GitHub release notes and the commit history.
   scratchpad entity no longer clears the current highlight (it used to read the
   empty building list as "clear"). Flood and scratchpad forwarding are unchanged
   across all three modes.
+- **Chat input wiped while a turn was still finishing.** Every streaming
+  yield of a chat turn sent an empty value for the chat input field, so text
+  the user had already typed while reasoning / tool calls / story
+  distillation were still running disappeared when the turn's final yields
+  were applied. The input is now cleared exactly once — the moment a message
+  is submitted — and left untouched for the rest of the turn.
+
+### Changed
+- **Send button stays disabled for the whole turn.** The ➤ send button is
+  now grayed out (and non-functional) while a query is being answered —
+  including the optional story distillation at the end of the turn — and is
+  re-enabled once the answer is fully delivered, or when the user stops the
+  turn (or it fails). Typing into the input field remains possible during
+  the turn (see the fix above).
 
 ## [1.3.0]
 
