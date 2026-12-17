@@ -41,6 +41,14 @@ published GitHub release notes and the commit history.
   distillation were still running disappeared when the turn's final yields
   were applied. The input is now cleared exactly once — the moment a message
   is submitted — and left untouched for the rest of the turn.
+- **FeatureSet transparency ignored in the 3D viewer.** A scratchpad
+  featureset stores an `alpha` (opacity) value, and the save/update tools
+  report it as applied, but the viewer only read the colour and always
+  painted the tiles' features fully opaque (`alpha = 1`). "Show the trees
+  in red with 90 % transparency" coloured the trees red but never made
+  them translucent. The viewer now applies the stored `alpha` to the
+  feature colour (geometry items already did), so featuresets — and the
+  flood scene's rendering of them — honour the requested opacity.
 
 ### Changed
 - **Send button stays disabled for the whole turn.** The ➤ send button is

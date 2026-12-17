@@ -188,7 +188,11 @@
         colorById = new Map();
         items.forEach(function (it) {
             if (it.kind !== "featureset" || !it.visible) return;
-            var c = Cesium.Color.fromCssColorString(it.color || "#ff5a00");
+            // alpha = opacity (0-1) of the set's colour in the tiles, same
+            // convention as the geometry items' fill; fromCssColorString alone
+            // would drop it (alpha 1.0 = fully opaque).
+            var c = Cesium.Color.fromCssColorString(it.color || "#ff5a00")
+                    .withAlpha(it.alpha === undefined ? 0.8 : it.alpha);
             (it.objectids || []).forEach(function (oid) { colorById.set(String(oid), c); });
         });
         hookTilesets();
