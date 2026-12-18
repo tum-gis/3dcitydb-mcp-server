@@ -1976,7 +1976,8 @@ def build_import_tab(
     viewer_html: gr.HTML | None = None,
 ) -> None:
     from webui.importer import (
-        DATA_DIR, convert_ifc_to_citygml, import_city_file, list_gml_files, run_tiler,
+        DATA_DIR, convert_ifc_to_citygml, import_city_file, list_gml_files,
+        make_readable, run_tiler,
     )
 
     with gr.Tab("Import CityGML / CityJSON / IFC"):
@@ -2129,6 +2130,7 @@ def build_import_tab(
                     lines.append(f"⚠ Skipped `{name}` (already exists).")
                     continue
                 shutil.move(path, target)
+                make_readable(target)
                 moved.append(name)
                 lines.append(f"✓ Uploaded `{name}` "
                              f"({target.stat().st_size / 1e6:.1f} MB)")

@@ -3,6 +3,7 @@
 import os
 import re
 import socket
+import stat
 import threading
 from pathlib import Path
 from typing import Generator
@@ -12,18 +13,14 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 CITYDB_TOOL_IMAGE = "ghcr.io/3dcitydb/citydb-tool"
-TILER_IMAGE = "ghcr.io/3dcitydb/citydb-3dtiler:latest"
+# Pinned to a tested version: "latest" is rebuilt on every upstream commit, and
+# 1.0.0 crashed at start because of missing Python packages. When changing it,
+# test a tiling run and update docker-compose.fullstack.viz.yml as well.
+TILER_IMAGE = "ghcr.io/3dcitydb/citydb-3dtiler:1.0.1"
 TILER_OUTPUT_PATH = "/home/tester/citydb-3dtiler/shared"  # inside the tiler container
 # pg2b3dm inside the image is an x86-64 binary; the image's arm64 variant fails
 # with "rosetta error: failed to open elf" (Apple Silicon), so always run amd64.
 TILER_PLATFORM = os.environ.get("CITYDB_TILER_PLATFORM", "linux/amd64")
-# ghcr.io/3dcitydb/citydb-3dtiler 0.9.4 ("latest") crashes at start with
-# "No module named 'cql2'": its requirements.txt lists cql2 but the Dockerfile
-# does not install it. Install it when missing (no-op once the image is fixed).
-_TILER_ENTRYPOINT_SCRIPT = (
-    "python3 -c 'import cql2' 2>/dev/null || pip install --user -q cql2==0.5.6 >&2; "
-    'exec python3 ./citydb-3dtiler.py "$@"'
-)
 IFC_TO_CITYGML_IMAGE = "ghcr.io/tum-gis/ifc-to-citygml3:latest"
 
 
@@ -327,7 +324,6 @@ def _run_tiler_locked() -> Generator[str, None, None]:
         container = client.containers.run(
             image=TILER_IMAGE,
             platform=TILER_PLATFORM,
-            entrypoint=["sh", "-c", _TILER_ENTRYPOINT_SCRIPT, "citydb-3dtiler"],
             command=cmd,
             volumes={volume_name: {"bind": TILER_OUTPUT_PATH, "mode": "rw"}},
             network=network,
@@ -412,6 +408,7 @@ def convert_ifc_to_citygml(
     if not ifc_path.exists():
         yield f"ERROR: File not found: {ifc_path}\n"
         return
+    make_readable(ifc_path)
 
     output_name = Path(filename).stem + ".gml"
 
@@ -474,6 +471,22 @@ def convert_ifc_to_citygml(
             pass
 
 
+def make_readable(path: Path) -> None:
+    """Let every user read `path`.
+
+    Gradio stores an upload as a temp file with mode 0600 and the move into
+    DATA_DIR keeps that mode, so the file belongs to the agent's user (root)
+    alone. citydb-tool runs as uid 1000 in its own container and would fail
+    with AccessDeniedException.
+    """
+    try:
+        mode = path.stat().st_mode
+        if mode & 0o444 != 0o444:
+            path.chmod(stat.S_IMODE(mode) | 0o444)
+    except OSError:
+        pass  # not ours to change — the import reports it if it is unreadable
+
+
 def import_city_file(filename: str, fmt_override: str = "auto") -> Generator[str, None, None]:
     try:
         import docker
@@ -507,6 +520,7 @@ def import_city_file(filename: str, fmt_override: str = "auto") -> Generator[str
     if not gml_path.exists():
         yield f"ERROR: File not found: {gml_path}\n"
         return
+    make_readable(gml_path)  # also covers files uploaded by older versions
 
     if fmt_override in ("citygml", "cityjson"):
         fmt = fmt_override
