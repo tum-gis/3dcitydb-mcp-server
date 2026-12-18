@@ -47,7 +47,7 @@ from webui.llm_utils import (
     scratchpad_enabled, note_scratch_result, build_scratchpad_payload,
     scratchpad_tool_specs, format_full_result,
     _get_provider_ctx_limit, _estimate_tokens, _log_context_usage,
-    _ollama_reachable,
+    _ollama_reachable, current_base_urls, build_settings_warning,
 )
 from webui.chat_runtime import (
     ChatTurnSettings,
@@ -1873,9 +1873,12 @@ def _chat_turn(
 
 # ── Provider helpers ───────────────────────────────────────────────────────────
 
-def on_provider_change(provider: str, thinking: str) -> tuple:
+def on_provider_change(provider: str, thinking: str, current_model: str = "") -> tuple:
     models = models_for_provider(provider)
-    default = models[0] if models else ""
+    # Keep the user's model if it exists in the new provider's list (so a
+    # settings restore that sets provider and model together doesn't lose
+    # the model); otherwise fall back to the first available model.
+    default = current_model if current_model in models else (models[0] if models else "")
     is_ollama = provider == "ollama"
     openai_ollama = provider == "openai" and bool(get_openai_ollama_models())
     warn = ""
@@ -2605,6 +2608,66 @@ _PRINT_CSS = """
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
+}
+"""
+
+
+# Per-user settings persistence: each settings widget saves its value into
+# localStorage (keyed by user id) on change, and a demo.load js handler
+# restores the saved values before the Python _on_load handler runs (see the
+# wiring in build_ui). The server-side LLM base URLs are stored alongside so
+# a later .env change (e.g. after a stack restart) can be reported in the
+# status bar. The helpers themselves live in the main page script
+# ("Per-user settings persistence" section).
+_SETTINGS_KEYS = (
+    "provider", "model", "thinking", "prompt_mode", "story",
+    "full_lists", "reasoning_replay", "set_temperature", "temperature", "num_ctx",
+)
+
+_SETTINGS_SAVE_JS = r"""
+(function (value) {
+  if (typeof window.__citydbSettingsSave !== "function") return;
+  var patch = { __KEY__: value };
+  // When saving the model, also capture the current provider so the
+  // restore handler knows which provider the model belongs to. Without
+  // this, a model saved while the provider radio was at its build-time
+  // default (never user-clicked) comes back as provider=null and
+  // _on_load replaces the model with the default of the (wrong) provider.
+  if ("__KEY__" === "model") {
+    // Gradio renders the radio label as a plain div (no <legend>), so find
+    // the provider group by the radio values themselves: the only radios on
+    // the page with exactly these values are the provider radios.
+    var r = null;
+    var all = document.querySelectorAll('input[type=radio]');
+    for (var i = 0; i < all.length && !r; i++) {
+      var v = all[i].value;
+      if (v === "anthropic" || v === "openai" || v === "ollama") {
+        if (all[i].checked) r = all[i];
+        else {
+          // walk up to the shared fieldset and find its checked radio
+          var fs = all[i].closest('fieldset');
+          if (fs) { var c = fs.querySelector('input[type=radio]:checked'); if (c) r = c; }
+        }
+      }
+    }
+    if (r) patch.provider = r.value;
+  }
+  window.__citydbSettingsSave(patch);
+})
+"""
+
+# js= PRE-PROCESSOR for the demo.load whose fn is _on_load. It runs in the
+# browser just before the load event is sent to the server; its return list
+# replaces the values sent to the server (see the single settings_state
+# input). The widgets are restored SERVER-SIDE from that JSON in _on_load:
+# a separate js-only load handler cannot be relied on (Gradio fires it in
+# parallel with the Python handler), and a js function cannot feed an fn
+# that declares no inputs — Gradio only sends the js return value when the
+# handler has at least one input (verified against gradio 5.50).
+_SETTINGS_RESTORE_JS = r"""
+async (_win, _event_data) => {
+  var saved = window.__citydbSettingsLoad ? window.__citydbSettingsLoad() : null;
+  return [saved ? JSON.stringify(saved) : null];
 }
 """
 
@@ -3904,6 +3967,46 @@ async (_win, _event_data) => {
       if (window._vizAck) window._vizAck(data);
     }
   });
+
+  // ── Per-user settings persistence ─────────────────────────────────────────
+  // The settings panel's values are saved to localStorage keyed by the user
+  // id, so a page reload restores them. The server-side LLM base URLs are
+  // stored alongside so a later .env change can be detected and reported.
+  window.__citydbSettingsKey = function () {
+    var uid = "";
+    try { uid = localStorage.getItem("citydb_user_id") || ""; } catch (e) {}
+    return uid ? "citydb.settings." + uid : null;
+  };
+  window.__citydbSettingsLoad = function () {
+    var key = window.__citydbSettingsKey();
+    if (!key) return null;
+    try { return JSON.parse(localStorage.getItem(key) || "null"); } catch (e) { return null; }
+  };
+  window.__citydbSettingsSave = function (patch) {
+    var key = window.__citydbSettingsKey();
+    if (!key || !patch) return;
+    var s;
+    try { s = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) { s = {}; }
+    Object.keys(patch).forEach(function (k) { s[k] = patch[k]; });
+    // Record the server-side LLM base URLs next to the settings (fetched
+    // once per page load, see below) so a later .env change can be reported
+    // on the next load; keep a previous snapshot if the fetch has not
+    // resolved yet.
+    var urls = window.__citydbBaseUrls || (s.openai_base_url || s.ollama_base_url ?
+      { openai: s.openai_base_url, ollama: s.ollama_base_url } : null);
+    if (urls) { s.openai_base_url = urls.openai || ""; s.ollama_base_url = urls.ollama || ""; }
+    try { localStorage.setItem(key, JSON.stringify(s)); } catch (e) {}
+  };
+  // One-time fetch of the server's current LLM base URLs (no keys) so they
+  // can be stored with the per-user settings (see __citydbSettingsSave).
+  (function () {
+    try {
+      fetch("/api/llm-base-urls")
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (urls) { if (urls) window.__citydbBaseUrls = urls; })
+        .catch(function () {});
+    } catch (e) {}
+  })();
 }
 """.replace("__PRINT_CSS__", json.dumps(_PRINT_CSS)).replace(
     "__VERSIONS__",
@@ -3982,7 +4085,7 @@ def build_ui() -> gr.Blocks:
            DOM. select-bridge.js's reverse channel needs a real, queryable
            textarea to write into, so selection-sink is visible=True and
            hidden this way instead: present in the DOM, invisible to the eye. */
-        #selection-sink, #scratch-sink, #scratch-state { position: absolute !important; width: 1px !important; height: 1px !important;
+        #selection-sink, #scratch-sink, #scratch-state, #settings-state { position: absolute !important; width: 1px !important; height: 1px !important;
           padding: 0 !important; margin: -1px !important; overflow: hidden !important; opacity: 0 !important; }
         .header-bar { background: #1e293b; padding: 16px 24px; border-radius: 8px; margin-bottom: 8px; }
         .header-bar h1 { color: #f8fafc; margin: 0; font-size: 1.4rem; }
@@ -4706,6 +4809,12 @@ def build_ui() -> gr.Blocks:
         # stays empty (never touched) when there is no viewer.
         selection_state = gr.State({"features": [], "count": 0})
 
+        # Per-user settings: hidden carrier for the saved-settings JSON that
+        # the js pre-processor of the demo.load below hands to _on_load
+        # (Gradio only sends a js function's return value when the handler
+        # declares at least one input). Hidden via the sinks CSS rule.
+        settings_state = gr.Textbox(visible=True, elem_id="settings-state", label="", value="")
+
         if ENABLE_VIZ:
             highlight_state.change(
                 fn=None,
@@ -4778,6 +4887,36 @@ def build_ui() -> gr.Blocks:
           outputs=temperature_slider,
         )
 
+        # Per-user settings persistence: every settings widget merges its
+        # value into the localStorage object on change (fn=None + js only,
+        # no Python round-trip, queue=False so it never blocks behind a
+        # running chat turn). On page load the _SETTINGS_RESTORE_JS load
+        # handler (registered before _on_load below) puts the saved values
+        # back into the widgets. Note: model values that arrive as data
+        # propagation from on_provider_change do not re-fire model_dropdown's
+        # .change, so a provider switch only persists the model once the
+        # user touches the dropdown — _on_load's "model not listed for
+        # provider" warning makes that visible.
+        for _widget, _key in (
+            (provider_radio, "provider"),
+            (model_dropdown, "model"),
+            (thinking_dropdown, "thinking"),
+            (prompt_mode_radio, "prompt_mode"),
+            (story_checkbox, "story"),
+            (full_lists_checkbox, "full_lists"),
+            (reasoning_replay_checkbox, "reasoning_replay"),
+            (set_temperature_checkbox, "set_temperature"),
+            (temperature_slider, "temperature"),
+            (num_ctx_dropdown, "num_ctx"),
+        ):
+            _widget.change(
+                fn=None,
+                inputs=[_widget],
+                js=_SETTINGS_SAVE_JS.replace("__KEY__", _key),
+                outputs=[],
+                queue=False,
+            )
+
         # PDF export: pure client-side (window.print + @media print CSS).
         # fn=None + js= means no Python round-trip is needed — same pattern
         # as the highlight_state.change(js=...) wiring below.
@@ -4793,7 +4932,7 @@ def build_ui() -> gr.Blocks:
 
         provider_radio.change(
             fn=on_provider_change,
-            inputs=[provider_radio, thinking_dropdown],
+            inputs=[provider_radio, thinking_dropdown, model_dropdown],
             outputs=[
                 model_dropdown, refresh_ollama_btn, dynamic_warn, prompt_mode_radio, story_checkbox,
                 reasoning_replay_checkbox, num_ctx_dropdown, thinking_dropdown,
@@ -4968,22 +5107,97 @@ def build_ui() -> gr.Blocks:
             "⏳ The context is being assembled, please wait…</div>"
         )
 
-        def _on_load(provider: str, model: str, prompt_mode: str, num_ctx_label: str):
+        def _on_load(saved_settings_json: str | None = None):
+            # Per-user settings: the saved JSON is handed over by the js
+            # pre-processor of THIS load event (Gradio runs the client-side
+            # js function right before sending the event, and its return
+            # value feeds the handler's inputs). A separate js-only load
+            # handler cannot be relied on — Gradio fires it in parallel with
+            # this Python handler, so the widget values would still be the
+            # build-time defaults. Every saved value is therefore applied
+            # via this handler's OUTPUTS (the trailing outputs below), and
+            # the provider is re-derived server-side: Gradio's radio DOM
+            # does not expose the value until a real click, so the saved
+            # provider is often missing while the saved model is present —
+            # in that case the first provider whose model list contains the
+            # saved model wins.
+            saved_settings = None
+            if saved_settings_json:
+                try:
+                    saved_settings = json.loads(saved_settings_json)
+                except (ValueError, TypeError):
+                    saved_settings = None
+            if not isinstance(saved_settings, dict):
+                saved_settings = {}
+
+            provider, model = initial_provider, initial_model
+            prompt_mode = prompt_mode_radio.value
+            num_ctx_label = num_ctx_dropdown.value
+            thinking_val = saved_settings.get("thinking") or "medium"
+            saved_pm = saved_settings.get("prompt_mode")
+            prompt_mode_val = saved_pm if saved_pm in ("auto", "compact", "full") else prompt_mode
+            story_val = saved_settings.get("story")
+            full_lists_val = saved_settings.get("full_lists")
+            reasoning_replay_val = saved_settings.get("reasoning_replay")
+            set_temp_val = saved_settings.get("set_temperature")
+            temp_val = saved_settings.get("temperature")
+            num_ctx_val = saved_settings.get("num_ctx")
+
+            provider_update = gr.update()
+            if saved_settings.get("model"):
+                model = saved_settings["model"]
+                saved_provider = saved_settings.get("provider")
+                if saved_provider in ("anthropic", "openai", "ollama") \
+                        and model in models_for_provider(saved_provider):
+                    provider = saved_provider
+                    provider_update = gr.update(value=saved_provider)
+                else:
+                    # No (usable) saved provider — infer it from the model so
+                    # the model discovery below uses the right list and the
+                    # radio shows the right selection.
+                    for p in ("ollama", "openai", "anthropic"):
+                        if model in models_for_provider(p):
+                            saved_settings["provider"] = p
+                            provider = p
+                            provider_update = gr.update(value=p)
+                            break
+            settings_warning = build_settings_warning(saved_settings)
+
+            def _upd(v):
+                # Saved value: set it explicitly. No saved value: leave the
+                # widget as the build-time default.
+                return gr.update(value=v) if v is not None else gr.update()
+
+            settings_updates = (
+                gr.update(value=thinking_val),           # thinking_dropdown
+                gr.update(value=prompt_mode_val),        # prompt_mode_radio
+                _upd(story_val),                         # story_checkbox
+                _upd(full_lists_val),                    # full_lists_checkbox
+                _upd(reasoning_replay_val),              # reasoning_replay_checkbox
+                _upd(set_temp_val),                      # set_temperature_checkbox
+                _upd(temp_val),                          # temperature_slider
+                _upd(num_ctx_val),                       # num_ctx_dropdown
+            )
+
             # Yield an immediate placeholder so the user sees our own message
             # instead of Gradio's generic "Processing" queue indicator while
             # the (potentially slow) initial context assembly finishes.
             yield (
-                _ASSEMBLING_HTML,
-                gr.update(),
-                "",
-                gr.update(interactive=False, placeholder="Assembling agent context, please wait…"),
-                gr.update(interactive=False),
-                gr.update(),
-                gr.update(),
-                gr.update(),  # go_import_btn
-                gr.update(),  # mcp_instructions_md (already filled at build time)
-                gr.update(),  # mcp_tools_md (already filled at build time)
-            ) + ((gr.update(),) if viewer_html is not None else ())  # viewer_html
+                (
+                    _ASSEMBLING_HTML,
+                    gr.update(),
+                    "",
+                    gr.update(interactive=False, placeholder="Assembling agent context, please wait…"),
+                    gr.update(interactive=False),
+                    gr.update(),
+                    gr.update(),
+                    gr.update(),  # go_import_btn
+                    gr.update(),  # mcp_instructions_md (already filled at build time)
+                    gr.update(),  # mcp_tools_md (already filled at build time)
+                )
+                + ((gr.update(),) if viewer_html is not None else ())  # viewer_html
+                + (gr.update(),) + settings_updates  # provider + settings widgets
+            )
 
             # Re-discover models now that a browser has connected. Model discovery
             # also runs at build time, but on a freshly started container the local
@@ -5002,13 +5216,18 @@ def build_ui() -> gr.Blocks:
             dropdown_upd = gr.update(choices=models, value=model, info=model_info)
             refresh_upd = gr.update(visible=is_ollama or openai_ollama)
 
-            _, label = _resolve_compact(prompt_mode, provider, model)
+            _, label = _resolve_compact(prompt_mode_val, provider, model)
             db_status = _check_db_status()
             # clear_chat() calls _get_system_prompt(), which blocks on _sp_lock
             # until the startup pre-warm thread has finished assembling the
             # context — so by the time we get here it is safe to unlock input.
-            context_bar_html = clear_chat(provider, model, prompt_mode, num_ctx_label)[5]
+            context_bar_html = clear_chat(provider, model, prompt_mode_val,
+                                          num_ctx_val or num_ctx_label)[5]
             status_html = get_status_html(provider, model, prompt_mode_label=label, db_status=db_status)
+            # Endpoint-change warning computed from the parsed saved settings
+            # at the top of this handler (see provider inference there).
+            if settings_warning:
+                status_html += settings_warning
             gate = _gate_state(db_status)
             if gate["locked"]:
                 gr.Warning("Import a file to start chatting — open the Import tab.")
@@ -5023,7 +5242,9 @@ def build_ui() -> gr.Blocks:
                 gate["go_import"],
                 _mcp_instructions_markdown(),
                 _mcp_tools_table_markdown(),
-            ) + ((gate["viewer"],) if viewer_html is not None else ())
+            ) + ((gate["viewer"],) if viewer_html is not None else ()) + (
+                (provider_update,)
+            ) + settings_updates
 
         # Stale-prompt popup: the modal is the top-level #stale-prompt-modal
         # column (fixed overlay via the gr.Blocks head= CSS). "Not now"
@@ -5044,13 +5265,25 @@ def build_ui() -> gr.Blocks:
             queue=False,
         )
         demo.unload(_on_unload)
+        # Per-user settings restore: the js= pre-processor of this ONE load
+        # event reads the saved settings in the browser and hands them over
+        # as the handler's single input; _on_load applies every saved value
+        # via its outputs. A separate js-only load handler would NOT work:
+        # Gradio fires load handlers in parallel, so the Python handler
+        # would read the widget values before the client-side restore
+        # lands.
         demo.load(
             fn=_on_load,
-            inputs=[provider_radio, model_dropdown, prompt_mode_radio, num_ctx_dropdown],
+            inputs=[settings_state],
+            js=_SETTINGS_RESTORE_JS,
             outputs=[status_bar, context_bar, db_warning, msg_input, send_btn,
                      model_dropdown, refresh_ollama_btn, go_import_btn,
                      mcp_instructions_md, mcp_tools_md]
-                    + ([viewer_html] if viewer_html is not None else []),
+                    + ([viewer_html] if viewer_html is not None else [])
+                    + [provider_radio, thinking_dropdown, prompt_mode_radio,
+                       story_checkbox, full_lists_checkbox,
+                       reasoning_replay_checkbox, set_temperature_checkbox,
+                       temperature_slider, num_ctx_dropdown],
         )
 
     return demo
@@ -5086,6 +5319,14 @@ if __name__ == "__main__":
         _webmap_dir = os.environ.get("WEBMAP_DIR", "/app/webmap")
 
         fastapi_app = FastAPI()
+
+        # Per-user settings: the browser stores these server-side LLM base
+        # URLs with the user's settings so a later .env change can be
+        # detected on the next page load (build_settings_warning). URLs
+        # only — never keys.
+        @fastapi_app.get("/api/llm-base-urls")
+        def _api_llm_base_urls():
+            return current_base_urls()
 
         if os.path.isdir(_tiles_dir):
             fastapi_app.mount("/tiles", _NoCacheStaticFiles(directory=_tiles_dir), name="tiles")

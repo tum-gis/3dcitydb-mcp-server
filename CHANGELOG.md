@@ -9,6 +9,20 @@ published GitHub release notes and the commit history.
 ## [Unreleased]
 
 ### Added
+- **Per-user settings persistence.** The settings panel (provider, model,
+  thinking level, prompt mode, story / full-lists / reasoning-replay
+  toggles, temperature, context size) is now saved per user in the
+  browser's localStorage (key `citydb.settings.<user id>`) and restored on
+  every page load — different users on the same machine keep separate
+  settings, and a user's settings survive browser restarts. If the user
+  picked a model without touching the provider selection, the provider is
+  inferred server-side from the saved model on the next load. The server-side
+  LLM base URLs are recorded alongside the settings (new read-only
+  `/api/llm-base-urls` endpoint, URLs only — never keys); if they change in
+  the `.env` since the user's last save (e.g. after a stack restart that
+  points at another Ollama host) or the saved model is no longer available
+  there, an amber warning appears under the status bar pointing out the
+  mismatch and the model fallback.
 - **`clear_highlight` viewer tool.** When the 3D viewer is enabled
   (`ENABLE_VIZ=true`), the user can now ask the chatbot to clear the current
   highlight (e.g. "clear the highlight" / "Hervorhebung löschen"). The agent

@@ -472,6 +472,54 @@ def openai_uses_ollama() -> bool:
     return bool(get_openai_ollama_models())
 
 
+def current_base_urls() -> dict:
+    """The server-side LLM endpoint URLs as configured in the environment
+    (.env) RIGHT NOW. The browser stores a copy of these with the per-user
+    settings, so a later .env change (e.g. after a stack restart) can be
+    detected and reported; see build_settings_warning(). URLs only — never
+    keys."""
+    return {
+        "openai": (os.environ.get("OPENAI_BASE_URL")
+                   or os.environ.get("OPENAI_API_BASE") or "").strip(),
+        "ollama": os.environ.get("OLLAMA_BASE_URL", "").strip(),
+    }
+
+
+def build_settings_warning(saved: dict | None) -> str:
+    """Status-bar HTML when the per-user settings were restored from
+    localStorage but the environment no longer matches what they recorded.
+    ``saved`` is the browser's record: {provider, model, openai_base_url,
+    ollama_base_url}. Returns "" when everything still matches (or nothing
+    meaningful was saved)."""
+    if not isinstance(saved, dict):
+        return ""
+    provider = str(saved.get("provider") or "")
+    model = str(saved.get("model") or "")
+    saved_urls = {
+        "openai": str(saved.get("openai_base_url") or ""),
+        "ollama": str(saved.get("ollama_base_url") or ""),
+    }
+    if not (provider and model and any(saved_urls.values())):
+        return ""
+    now = current_base_urls()
+    url = now.get(provider, "")
+    note = ""
+    url_changed = bool(saved_urls[provider]) and saved_urls[provider] != url
+    if url_changed:
+        note = (f'The server\u2019s <code>{provider.upper()}_BASE_URL</code> changed since your '
+                f'last session (was <code>{saved_urls[provider]}</code>, now <code>{url or "(unset)"}</code>).')
+    models = models_for_provider(provider)
+    if url_changed or (models and model not in models):
+        return (
+            '<div style="margin-top:6px;padding:8px 10px;border:1px solid #f59e0b;border-radius:8px;'
+            'background:#fffbeb;color:#92400e;font-size:0.82rem;">'
+            f'\u26a0 {note} Your previous model <b>{model}</b> is not available there anymore \u2014 '
+            f'a different model was selected. Please pick a suitable one.'
+            '</div>'
+        )
+    return ""
+
+
 
 def _ollama_reachable() -> bool:
     base = os.environ.get("OLLAMA_BASE_URL", "").rstrip("/")
