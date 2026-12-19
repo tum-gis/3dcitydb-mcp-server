@@ -32,6 +32,15 @@ published GitHub release notes and the commit history.
   parameters. (The same mechanism will later back explicit voice commands.)
 
 ### Fixed
+- **Import failed for files added with the Upload button.** On Docker setups
+  that enforce Linux file permissions, importing an uploaded file stopped with
+  `java.nio.file.AccessDeniedException`: the upload was stored readable by the
+  web UI's user only, while citydb-tool runs as another user. Uploaded files
+  are now readable by all users; files uploaded with an earlier version are
+  corrected when they are imported.
+- **3D tile generation crashed with `No module named 'pygeofilter'`.** The
+  `latest` image of citydb-3dtiler had moved to 1.0.0, which lacked two Python
+  packages. See *Changed* for the pinned version.
 - **Previous highlight wrongly reset by a screenshot- / camera- /
   text-only turn.** The viewer previously inferred "clear the highlight" from
   an *empty* building list in the payload, so any turn that resolved no new
@@ -65,6 +74,9 @@ published GitHub release notes and the commit history.
   flood scene's rendering of them — honour the requested opacity.
 
 ### Changed
+- **citydb-3dtiler is pinned to 1.0.1** instead of `latest`, so a new upstream
+  build can no longer break tile generation unnoticed. The image is downloaded
+  once on the next tiling run.
 - **Send button stays disabled for the whole turn.** The ➤ send button is
   now grayed out (and non-functional) while a query is being answered —
   including the optional story distillation at the end of the turn — and is
