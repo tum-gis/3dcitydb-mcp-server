@@ -42,20 +42,27 @@ def test_make_readable_ignores_missing_file(tmp_path):
     (importer.import_city_file, "city.gml"),
     (importer.convert_ifc_to_citygml, "house.ifc"),
 ])
-def test_locked_file_is_readable_before_the_container_starts(
+def test_file_is_readable_before_docker_is_touched(
         tmp_path, monkeypatch, run, name):
     docker = pytest.importorskip("docker")
+    seen: dict = {}
 
-    def no_docker():
-        raise RuntimeError("no docker in tests")
+    def fake_from_env():
+        # Measure the mode at the exact moment Docker is about to be used:
+        # if importer made the file readable first, it is already 0o644.
+        seen["mode"] = _mode(tmp_path / name)
+        raise RuntimeError("stop before any container work")
 
-    monkeypatch.setattr(docker, "from_env", no_docker)
+    monkeypatch.setattr(docker, "from_env", fake_from_env)
     monkeypatch.setattr(importer, "DATA_DIR", tmp_path)
     f = tmp_path / name
     f.write_text("x")
     f.chmod(0o600)
-    assert "Cannot connect to Docker socket" in "".join(run(name))
-    assert _mode(f) == 0o644
+
+    out = "".join(run(name))
+
+    assert seen["mode"] == 0o644  # readable before Docker was touched
+    assert "ERROR" in out  # and the run aborted cleanly
 
 
 def test_tiler_image_is_pinned():
